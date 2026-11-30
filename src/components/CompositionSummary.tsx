@@ -35,7 +35,7 @@ import DateValue from './DateValue';
 type TCompositionSummaryProps = {
     resource: TComposition;
     rawJsonHref?: string;
-    // Dev-only link to the converted-vs-original compare page; omitted outside the dev server.
+    // Link to the converted-vs-original compare page.
     compareHref?: string;
 };
 
@@ -258,7 +258,7 @@ const CompositionSummary = ({ resource, rawJsonHref, compareHref }: TComposition
                 </Box>
                 <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
                     {compareHref && (
-                        <Tooltip title="Dev only: compare converted resources with the originals" arrow placement="top">
+                        <Tooltip title="Compare converted resources with the originals" arrow placement="top">
                             <Link
                                 href={compareHref}
                                 target="_blank"

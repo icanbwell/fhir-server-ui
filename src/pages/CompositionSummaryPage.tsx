@@ -130,7 +130,7 @@ const CompositionSummaryPage: React.FC = () => {
                         resource={resource}
                         rawJsonHref={appendFormatJson(relativeUrl)}
                         compareHref={
-                            import.meta.env.DEV && id
+                            id
                                 ? `/composition-compare/4_0_0/Composition/${encodeURIComponent(id)}`
                                 : undefined
                         }

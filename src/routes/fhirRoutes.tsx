@@ -16,21 +16,16 @@ const DocumentViewerPage = lazy(() => import('../pages/DocumentViewerPage'));
 const UploadDocumentPage = lazy(() => import('../pages/UploadDocumentPage'));
 const APIConsolePage = lazy(() => import('../pages/APIConsolePage'));
 const BaileyAIPage = lazy(() => import('../pages/BaileyAIPage'));
-// Dev-server only. `import.meta.env.DEV` is replaced with `false` in production builds, so the
-// dynamic import (and the converter package it pulls in) is dead-code eliminated and never shipped.
-const CompositionComparePage = import.meta.env.DEV ? lazy(() => import('../pages/CompositionComparePage')) : null;
+// Lazy so the converter package is only downloaded when this page is opened.
+const CompositionComparePage = lazy(() => import('../pages/CompositionComparePage'));
 
 export default [
     <Route key="apiConsole" path="/api-console" element={<APIConsolePage />} />,
-    ...(CompositionComparePage
-        ? [
-              <Route
-                  key="compositionCompare"
-                  path="/composition-compare/4_0_0/Composition/:id"
-                  element={<CompositionComparePage />}
-              />,
-          ]
-        : []),
+    <Route
+        key="compositionCompare"
+        path="/composition-compare/4_0_0/Composition/:id"
+        element={<CompositionComparePage />}
+    />,
     ...(baileyEnabled ? [<Route key="bailey" path="/bailey" element={<BaileyAIPage />} />] : []),
     <Route key="about" path="/about" element={<AboutPage />} />,
     <Route key="patientTimeline" path="/patientTimeline" element={<PatientTimeline />} />,

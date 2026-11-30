@@ -1,4 +1,4 @@
-// DEV-only (see routes/fhirRoutes.tsx). Fetches a summary Composition and the resources its
+// Fetches a summary Composition and the resources its
 // sections reference (the originals), rebuilds standalone resources from the Composition with
 // @icanbwell/fhir-composition-converter in the browser, and shows the Composition, the converted
 // resources and the originals side by side with a per-pair field diff and the mapper report.
@@ -592,8 +592,8 @@ const CompositionComparePage: React.FC = () => {
             <Header />
             <Box sx={{ flex: 1, width: '100%', padding: '20px', boxSizing: 'border-box' }}>
                 <Alert severity="info" sx={{ mb: 2 }}>
-                    Dev-only compare page. Read-only (GET). Data is shown in this browser session
-                    only and is never logged or saved.
+                    Compare page for converter output. Read-only (GET). Data is shown in this browser
+                    session only and is never logged or saved.
                 </Alert>
                 {isLoading && <Typography>Loading…</Typography>}
                 {errorMessage && <Alert severity="error">{errorMessage}</Alert>}

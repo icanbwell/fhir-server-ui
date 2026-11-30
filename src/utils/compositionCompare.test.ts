@@ -1,0 +1,376 @@
+import { describe, expect, it } from 'vitest';
+import {
+    classifyOriginalFetch,
+    collectSectionReferences,
+    diffResources,
+    getSourceReferences,
+    classifyOriginalUsage,
+    comparePair,
+    findSectionsForReferences,
+    stripExpectedDifferences,
+    ConvertedPair,
+    OriginalUsage,
+    mapWithConcurrency,
+    normalizeReference,
+    pairConvertedWithOriginals,
+    SOURCE_RESOURCE_EXTENSION_URL,
+    OriginalFetchResult,
+} from './compositionCompare';
+
+// All fixtures are synthetic.
+
+describe('collectSectionReferences', () => {
+    it('collects relative references from nested sections, de-duplicated in first-seen order', () => {
+        const composition = {
+            section: [
+                { entry: [{ reference: 'Condition/c1' }, { reference: 'Condition/c1' }] },
+                { section: [{ entry: [{ reference: 'Procedure/p1' }] }], entry: [{ reference: 'Observation/o1' }] },
+            ],
+        };
+        expect(collectSectionReferences(composition)).toEqual(['Condition/c1', 'Observation/o1', 'Procedure/p1']);
+    });
+
+    it.each([
+        ['absolute URL', 'https://example.test/Condition/c1'],
+        ['contained reference', '#c1'],
+        ['versioned/pipe reference', 'Condition/c1|2'],
+        ['no type segment', 'c1'],
+    ])('skips a %s', (_label, reference) => {
+        expect(collectSectionReferences({ section: [{ entry: [{ reference }] }] })).toEqual([]);
+    });
+
+    it('returns an empty list when the Composition has no sections', () => {
+        expect(collectSectionReferences({})).toEqual([]);
+    });
+});
+
+describe('classifyOriginalFetch', () => {
+    const outcome = (code: string) => ({ resourceType: 'OperationOutcome', issue: [{ code }] });
+
+    it.each([
+        [200, { resourceType: 'Condition', id: 'c1' }, 'ok'],
+        [401, outcome('login'), 'unauthorized'],
+        [403, outcome('forbidden'), 'unreadable'],
+        [200, outcome('forbidden'), 'unreadable'],
+        [404, outcome('not-found'), 'not-found'],
+        [410, null, 'not-found'],
+        [200, outcome('not-found'), 'not-found'],
+        [500, null, 'failed'],
+        [undefined, null, 'failed'],
+        [200, {}, 'failed'],
+        [200, outcome('processing'), 'failed'],
+    ])('status %s with body %j is %s', (httpStatus, json, expected) => {
+        expect(classifyOriginalFetch(httpStatus, json)).toBe(expected);
+    });
+});
+
+describe('normalizeReference', () => {
+    it.each([
+        ['Condition/c1', 'Condition/c1'],
+        ['https://example.test/4_0_0/Condition/c1', 'Condition/c1'],
+        ['Condition/c1/_history/2', 'Condition/c1'],
+        ['#c1', '#c1'],
+    ])('%s -> %s', (input, expected) => {
+        expect(normalizeReference(input)).toBe(expected);
+    });
+});
+
+describe('getSourceReferences', () => {
+    const sourceExtension = (reference: string) => ({
+        url: SOURCE_RESOURCE_EXTENSION_URL,
+        valueReference: { reference },
+    });
+
+    it('reads the composition-source-resource extension, one per source, ignoring other extensions', () => {
+        const converted = {
+            resourceType: 'Condition',
+            extension: [
+                sourceExtension('Condition/c1'),
+                sourceExtension('Condition/c2'),
+                { url: 'https://example.test/other', valueReference: { reference: 'Condition/ignored' } },
+            ],
+        };
+        expect(getSourceReferences(converted)).toEqual(['Condition/c1', 'Condition/c2']);
+    });
+
+    it('reads Observation.derivedFrom as the source link', () => {
+        const converted = { resourceType: 'Observation', derivedFrom: [{ reference: 'Observation/o1' }] };
+        expect(getSourceReferences(converted)).toEqual(['Observation/o1']);
+    });
+
+    it('does not treat MedicationStatement.derivedFrom as a source link', () => {
+        const converted = {
+            resourceType: 'MedicationStatement',
+            derivedFrom: [{ reference: 'MedicationRequest/unrelated' }],
+            extension: [sourceExtension('MedicationRequest/m1')],
+        };
+        expect(getSourceReferences(converted)).toEqual([]);
+    });
+
+    it('returns an empty list for a resource with no source fields', () => {
+        expect(getSourceReferences({ resourceType: 'Condition' })).toEqual([]);
+    });
+});
+
+describe('pairConvertedWithOriginals', () => {
+    const original = (reference: string, status: OriginalFetchResult['status'] = 'ok'): OriginalFetchResult => ({
+        reference,
+        status,
+        resource: status === 'ok' ? { resourceType: reference.split('/')[0] } : undefined,
+    });
+
+    it('pairs by source reference and reports originals nothing referenced', () => {
+        const converted = [
+            { resourceType: 'Condition', id: 'x', extension: [{ url: SOURCE_RESOURCE_EXTENSION_URL, valueReference: { reference: 'Condition/c1' } }] },
+        ];
+        const originals = [original('Condition/c1'), original('Procedure/p1')];
+
+        const { pairs, unpairedOriginals } = pairConvertedWithOriginals(converted, originals);
+
+        expect(pairs[0].originals.map((o) => o.reference)).toEqual(['Condition/c1']);
+        expect(unpairedOriginals.map((o) => o.reference)).toEqual(['Procedure/p1']);
+    });
+
+    it('pairs by Type/id when the converted resource reuses the original id', () => {
+        const { pairs } = pairConvertedWithOriginals([{ resourceType: 'Condition', id: 'c1' }], [original('Condition/c1')]);
+        expect(pairs[0].originals.map((o) => o.reference)).toEqual(['Condition/c1']);
+    });
+
+    it('keeps an unreadable original in the pair so it is not shown as a mapper problem', () => {
+        const converted = [{ resourceType: 'Condition', id: 'c1' }];
+        const { pairs } = pairConvertedWithOriginals(converted, [original('Condition/c1', 'unreadable')]);
+        expect(pairs[0].originals[0].status).toBe('unreadable');
+    });
+
+    it('pairs a MedicationStatement with the original whose id it reused, whatever the original type', () => {
+        const converted = [
+            { resourceType: 'MedicationStatement', id: 'm1', derivedFrom: [{ reference: 'MedicationRequest/unrelated' }] },
+        ];
+        const originals = [original('MedicationRequest/m1'), original('MedicationRequest/unrelated')];
+
+        const { pairs, unpairedOriginals } = pairConvertedWithOriginals(converted, originals);
+
+        expect(pairs[0].originals.map((o) => o.reference)).toEqual(['MedicationRequest/m1']);
+        expect(unpairedOriginals.map((o) => o.reference)).toEqual(['MedicationRequest/unrelated']);
+    });
+
+    it('pairs one converted resource with every original it lists (merged section)', () => {
+        const converted = [
+            {
+                resourceType: 'Condition',
+                id: 'x',
+                extension: [
+                    { url: SOURCE_RESOURCE_EXTENSION_URL, valueReference: { reference: 'Condition/c1' } },
+                    { url: SOURCE_RESOURCE_EXTENSION_URL, valueReference: { reference: 'Condition/c2' } },
+                ],
+            },
+        ];
+        const { pairs } = pairConvertedWithOriginals(converted, [original('Condition/c1'), original('Condition/c2')]);
+        expect(pairs[0].originals).toHaveLength(2);
+    });
+
+    it('leaves a converted resource with no matching original unpaired', () => {
+        const { pairs } = pairConvertedWithOriginals([{ resourceType: 'Condition', id: 'x' }], []);
+        expect(pairs[0].originals).toEqual([]);
+    });
+});
+
+describe('classifyOriginalUsage', () => {
+    const ref = (reference: string): OriginalFetchResult => ({ reference, status: 'ok' });
+
+    it('classifies originals as used, merged or not-used', () => {
+        const [a, b, c, d] = [ref('Condition/a'), ref('Condition/b'), ref('Condition/c'), ref('Condition/d')];
+        const pairs = [
+            { converted: {}, originals: [a] },
+            { converted: {}, originals: [b, c] },
+        ];
+
+        const usage = classifyOriginalUsage(pairs, [a, b, c, d]);
+
+        expect(Object.fromEntries(usage)).toEqual({
+            'Condition/a': 'used',
+            'Condition/b': 'merged',
+            'Condition/c': 'merged',
+            'Condition/d': 'not-used',
+        });
+    });
+
+    it('keeps merged when a single-source resource lists the same original later', () => {
+        const a = ref('Condition/a');
+        const b = ref('Condition/b');
+        const usage = classifyOriginalUsage(
+            [
+                { converted: {}, originals: [a, b] },
+                { converted: {}, originals: [a] },
+            ],
+            [a, b]
+        );
+        expect(usage.get('Condition/a')).toBe('merged');
+    });
+});
+
+describe('diffResources', () => {
+    it('reports added, removed and changed fields by path and ignores meta and text', () => {
+        const converted = {
+            resourceType: 'Condition',
+            meta: { source: 'a' },
+            text: { div: 'x' },
+            code: { text: 'new' },
+            onsetDateTime: '2024-01-01',
+            category: [{ text: 'same' }],
+        };
+        const original = {
+            resourceType: 'Condition',
+            meta: { source: 'b' },
+            text: { div: 'y' },
+            code: { text: 'old' },
+            abatementDateTime: '2024-02-01',
+            category: [{ text: 'same' }],
+        };
+
+        expect(diffResources(converted, original)).toEqual([
+            { path: 'abatementDateTime', kind: 'removed', original: '2024-02-01' },
+            { path: 'code.text', kind: 'changed', converted: 'new', original: 'old' },
+            { path: 'onsetDateTime', kind: 'added', converted: '2024-01-01' },
+        ]);
+    });
+
+    it('returns no differences for identical resources', () => {
+        const resource = { resourceType: 'Condition', code: { coding: [{ code: '1' }] } };
+        expect(diffResources(resource, { ...resource })).toEqual([]);
+    });
+
+    it('addresses array items by index', () => {
+        const diff = diffResources({ a: [{ v: 1 }, { v: 2 }] }, { a: [{ v: 1 }] });
+        expect(diff).toEqual([{ path: 'a[1].v', kind: 'added', converted: 2 }]);
+    });
+});
+
+describe('mapWithConcurrency', () => {
+    it('never exceeds the limit and keeps input order', async () => {
+        let inFlight = 0;
+        let peak = 0;
+        const results = await mapWithConcurrency([1, 2, 3, 4, 5, 6], 2, async (n) => {
+            inFlight++;
+            peak = Math.max(peak, inFlight);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            inFlight--;
+            return n * 10;
+        });
+        expect(peak).toBeLessThanOrEqual(2);
+        expect(results.map((r) => (r.status === 'fulfilled' ? r.value : null))).toEqual([10, 20, 30, 40, 50, 60]);
+    });
+
+    it('isolates a failing item from the rest', async () => {
+        const results = await mapWithConcurrency(['a', 'b', 'c'], 3, async (item) => {
+            if (item === 'b') {
+                throw new Error('boom');
+            }
+            return item;
+        });
+        expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected', 'fulfilled']);
+    });
+
+    it('handles an empty list', async () => {
+        expect(await mapWithConcurrency([], 3, async (x) => x)).toEqual([]);
+    });
+});
+
+describe('stripExpectedDifferences', () => {
+    it('drops id, the source-link extension and Observation.derivedFrom, keeping other extensions', () => {
+        const other = { url: 'https://example.test/other', valueString: 'x' };
+        const stripped = stripExpectedDifferences({
+            resourceType: 'Observation',
+            id: 'conv',
+            derivedFrom: [{ reference: 'Observation/o1' }],
+            extension: [{ url: SOURCE_RESOURCE_EXTENSION_URL, valueReference: { reference: 'Observation/o1' } }, other],
+        });
+        expect(stripped).toEqual({ resourceType: 'Observation', extension: [other] });
+    });
+
+    it('removes an extension array that held only the source link', () => {
+        const stripped = stripExpectedDifferences({
+            resourceType: 'Condition',
+            extension: [{ url: SOURCE_RESOURCE_EXTENSION_URL, valueReference: { reference: 'Condition/c1' } }],
+        });
+        expect(stripped).toEqual({ resourceType: 'Condition' });
+    });
+
+    it('keeps derivedFrom on non-Observation resources', () => {
+        const stripped = stripExpectedDifferences({ resourceType: 'MedicationStatement', derivedFrom: [{ reference: 'X/1' }] });
+        expect(stripped.derivedFrom).toEqual([{ reference: 'X/1' }]);
+    });
+});
+
+describe('comparePair', () => {
+    const ok = (reference: string, resource: Record<string, unknown>): OriginalFetchResult => ({ reference, status: 'ok', resource });
+    const link = { url: SOURCE_RESOURCE_EXTENSION_URL, valueReference: { reference: 'Condition/c1' } };
+    const alone = new Map<string, OriginalUsage>([['Condition/c1', 'used']]);
+
+    it('is identical when only expected differences (id, source link) remain', () => {
+        const pair: ConvertedPair = {
+            converted: { resourceType: 'Condition', id: 'new', code: { text: 'a' }, extension: [link] },
+            originals: [ok('Condition/c1', { resourceType: 'Condition', id: 'c1', code: { text: 'a' } })],
+        };
+        expect(comparePair(pair, alone)).toEqual({ kind: 'identical' });
+    });
+
+    it('reports real differences, and shows the expected ones when asked', () => {
+        const pair: ConvertedPair = {
+            converted: { resourceType: 'Condition', id: 'new', code: { text: 'b' } },
+            originals: [ok('Condition/c1', { resourceType: 'Condition', id: 'c1', code: { text: 'a' } })],
+        };
+        const verdict = comparePair(pair, alone);
+        expect(verdict).toMatchObject({ kind: 'differs', diff: [{ path: 'code.text', kind: 'changed' }] });
+        const raw = comparePair(pair, alone, { ignoreExpected: false });
+        expect(raw.kind === 'differs' && raw.diff.some((entry) => entry.path === 'id')).toBe(true);
+    });
+
+    it.each([
+        ['unreadable', 'unreadable (no access)'],
+        ['not-found', 'original not found'],
+        ['failed', 'fetch failed'],
+        ['unauthorized', 'session expired'],
+    ] as const)('is not-compared (never a difference) when the original is %s', (status, reason) => {
+        const pair: ConvertedPair = {
+            converted: { resourceType: 'Condition', code: { text: 'b' } },
+            originals: [{ reference: 'Condition/c1', status }],
+        };
+        expect(comparePair(pair, alone)).toEqual({ kind: 'not-compared', reason });
+    });
+
+    it('is not-compared for a merged original and converted-only with no original', () => {
+        const merged = new Map<string, OriginalUsage>([['Condition/c1', 'merged']]);
+        const pair: ConvertedPair = { converted: {}, originals: [ok('Condition/c1', {})] };
+        expect(comparePair(pair, merged).kind).toBe('not-compared');
+        expect(comparePair({ converted: {}, originals: [] }, alone)).toEqual({ kind: 'converted-only' });
+    });
+});
+
+describe('findSectionsForReferences', () => {
+    const composition = {
+        section: [
+            { title: 'A', entry: [{ reference: 'Condition/c1' }] },
+            { title: 'B', entry: [{ reference: 'Condition/c2' }, { reference: 'Condition/c3' }] },
+            { title: 'Group', section: [{ title: 'Nested', entry: [{ reference: 'Procedure/p1' }] }] },
+        ],
+    };
+    const titles = (references: string[]) => findSectionsForReferences(composition, references).map((s) => s.title);
+
+    it('finds the section that lists a reference', () => {
+        expect(titles(['Condition/c1'])).toEqual(['A']);
+    });
+
+    it('finds every section feeding a merged resource, in document order', () => {
+        expect(titles(['Condition/c3', 'Condition/c1'])).toEqual(['A', 'B']);
+    });
+
+    it('finds a section nested under a group, and matches absolute references', () => {
+        expect(titles(['https://example.test/4_0_0/Procedure/p1'])).toEqual(['Nested']);
+    });
+
+    it('returns nothing when no section lists the reference', () => {
+        expect(titles(['Condition/zzz'])).toEqual([]);
+        expect(titles([])).toEqual([]);
+    });
+});

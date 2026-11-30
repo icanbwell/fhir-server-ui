@@ -1771,6 +1771,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@icanbwell/fhir-composition-converter@npm:0.1.1":
+  version: 0.1.1
+  resolution: "@icanbwell/fhir-composition-converter@npm:0.1.1"
+  checksum: 10c0/d62c23e570be3b160ca13aa87704f978e577ae4aeaa75b98716046a3da119914f8fa4a799e5f1985e633849bc5a380eb4bf9f2615f42c7ec22686ea6b0a5fafa
+  languageName: node
+  linkType: hard
+
 "@isaacs/fs-minipass@npm:^4.0.0":
   version: 4.0.1
   resolution: "@isaacs/fs-minipass@npm:4.0.1"
@@ -5529,6 +5536,7 @@ __metadata:
     "@fontsource/open-sans": "npm:^5.3.0"
     "@fontsource/quicksand": "npm:^5.3.0"
     "@icanbwell/baileyai-chat-ui": "npm:^1.6.0"
+    "@icanbwell/fhir-composition-converter": "npm:0.1.1"
     "@mui/icons-material": "npm:^9.0.1"
     "@mui/material": "npm:^9.0.1"
     "@mui/x-date-pickers": "npm:^9.3.0"

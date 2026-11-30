@@ -153,7 +153,7 @@ const summarizeLeafFields = (sections?: TCompositionSection[]): { count: number;
 // title (not fixed field names — see the b.well composition reference doc), interleaved
 // with deeper section[] groups for financial/coverage domains (EOB, Member, Payer-Member).
 // This renders runs of leaf rows as a Field | Value table and recurses into nested groups.
-const SectionGroup = ({ sections }: { sections?: TCompositionSection[] }) => {
+export const SectionGroup = ({ sections }: { sections?: TCompositionSection[] }) => {
     if (!sections || sections.length === 0) {
         return null;
     }

@@ -444,6 +444,39 @@ describe('CompositionComparePage', () => {
             expect(bad.compareDocumentPosition(clean) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         });
 
+        it('compares an Observation that keeps a real derivedFrom link instead of calling it not compared', async () => {
+            getDataMock.mockImplementation(({ urlString }: { urlString: string }) =>
+                Promise.resolve(
+                    urlString === '/4_0_0/Composition/comp1'
+                        ? compositionResponse({ ...composition, section: [{ title: 'Obs', entry: [{ reference: 'Observation/o1' }] }] })
+                        : compositionResponse({
+                              resourceType: 'Observation',
+                              id: 'o1',
+                              status: 'final',
+                              derivedFrom: [{ reference: 'Observation/parent' }],
+                          })
+                )
+            );
+            mapCompositionMock.mockReturnValue({
+                resources: [
+                    {
+                        resourceType: 'Observation',
+                        id: 'conv',
+                        status: 'final',
+                        derivedFrom: [{ reference: 'Observation/parent' }, { reference: 'Observation/o1' }],
+                    },
+                ],
+                report: emptyReport,
+            });
+
+            renderPage();
+
+            await waitFor(() => expect(screen.getByText('matches original')).toBeInTheDocument());
+            // The per-card verdict reads 'not compared: <reason>'; the summary count ('0 not compared') is separate.
+            expect(screen.queryByText(/not compared:/)).not.toBeInTheDocument();
+            expect(screen.getByText('0 not compared')).toBeInTheDocument();
+        });
+
         it('names the references it did not fetch, not only how many', async () => {
             getDataMock.mockImplementation(({ urlString }: { urlString: string }) =>
                 Promise.resolve(

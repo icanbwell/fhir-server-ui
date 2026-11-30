@@ -34,6 +34,7 @@ import { TComposition } from '../types/resources/Composition';
 import {
     classifyOriginalFetch,
     classifyOriginalUsage,
+    collectAllSectionReferences,
     collectSectionReferences,
     comparePair,
     ConvertedPair,
@@ -606,12 +607,18 @@ const CompositionComparePage: React.FC = () => {
         }
     }, [composition]);
 
+    // Everything the Composition's sections list: the only references a converted resource can have as sources.
+    const sectionReferences = useMemo(
+        () => (composition ? collectAllSectionReferences(composition as FhirResource) : new Set<string>()),
+        [composition]
+    );
+
     // Pairing is part of the analysis, so a failure here is guarded like the verdicts below: it becomes the
     // page's own error, never a crash to the router error screen. Error class only, since a message could
     // echo values from the data being analysed.
     const { pairs, unpairedOriginals, usage, pairingError } = useMemo(() => {
         try {
-            const paired = pairConvertedWithOriginals(mapping?.result?.resources ?? [], originals);
+            const paired = pairConvertedWithOriginals(mapping?.result?.resources ?? [], originals, sectionReferences);
             return {
                 ...paired,
                 // An original that was never requested is not evidence the mapper dropped it.
@@ -627,7 +634,7 @@ const CompositionComparePage: React.FC = () => {
                 pairingError: error instanceof Error ? error.name : 'Error',
             };
         }
-    }, [mapping, originals]);
+    }, [mapping, originals, sectionReferences]);
 
     // Malformed server JSON must not take the page down to the router error screen: any failure while
     // analysing is caught and shown as its own error, and the raw Composition stays readable below.
@@ -638,7 +645,7 @@ const CompositionComparePage: React.FC = () => {
                     const sections = composition
                         ? findSectionsForReferences(composition as FhirResource, [
                               ...pair.originals.map((original) => original.reference),
-                              ...getSourceReferences(pair.converted),
+                              ...getSourceReferences(pair.converted, sectionReferences),
                           ])
                         : [];
                     const verdict = comparePair(pair, usage, { ignoreExpected: !showExpected });
@@ -665,7 +672,7 @@ const CompositionComparePage: React.FC = () => {
             // Error class only: a message could echo values from the data being analysed.
             return { verdicts: [], verdictError: error instanceof Error ? error.name : 'Error' };
         }
-    }, [pairs, usage, showExpected, composition]);
+    }, [pairs, usage, showExpected, composition, sectionReferences]);
     const analysisError = pairingError ?? verdictError;
     const count = (kind: PairVerdict['kind']) =>
         verdicts.filter(({ verdict }) => verdict.kind === kind).length;

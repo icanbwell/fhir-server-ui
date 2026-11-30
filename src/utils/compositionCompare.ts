@@ -118,6 +118,30 @@ export function collectSectionReferences(composition: FhirResource): SectionRefe
     return { references: [...seen], skipped: [...skipped] };
 }
 
+// Every reference listed in the Composition's section entries, normalized to `Type/id`, fetchable or not.
+// These are the references the converter can have turned into source links, so a `derivedFrom` entry on a
+// converted Observation is a source link only if it is in this set; any other entry is a real link the converter
+// carried over from the original. Contained (#id) references are left out, as in collectSectionReferences.
+export function collectAllSectionReferences(composition: FhirResource): Set<string> {
+    const all = new Set<string>();
+    const walk = (sections: unknown): void => {
+        if (!Array.isArray(sections)) {
+            return;
+        }
+        for (const section of sections) {
+            for (const entry of Array.isArray(section?.entry) ? section.entry : []) {
+                const reference = entry?.reference;
+                if (typeof reference === 'string' && !reference.startsWith('#')) {
+                    all.add(normalizeReference(reference));
+                }
+            }
+            walk(section?.section);
+        }
+    };
+    walk(composition?.section);
+    return all;
+}
+
 const OUTCOME_CODES_UNREADABLE = new Set(['forbidden', 'security', 'login', 'suppressed']);
 const OUTCOME_CODES_NOT_FOUND = new Set(['not-found', 'deleted']);
 
@@ -158,16 +182,23 @@ export function normalizeReference(reference: string): string {
 }
 
 // References to the originals a converted resource was built from, per the converter's rules:
-//   Observation          native `derivedFrom`, one per source
+//   Observation          native `derivedFrom`, one per source. When `sectionReferences` is given, only entries that
+//                        are listed in the Composition count: any other `derivedFrom` entry is a real link carried
+//                        over from the original, not a source, so it must not be looked up as an original (that
+//                        would show a correctly converted Observation as "not compared")
 //   MedicationStatement  none: it reuses the section entry's id (paired by id, below), and its
 //                        `derivedFrom` holds unrelated MedicationRequest/MedicationDispense links
 //   everything else      the composition-source-resource extension, one per source
-export function getSourceReferences(converted: FhirResource): string[] {
+export function getSourceReferences(converted: FhirResource, sectionReferences?: ReadonlySet<string>): string[] {
     const references: string[] = [];
     if (converted?.resourceType === 'Observation') {
         for (const item of Array.isArray(converted.derivedFrom) ? converted.derivedFrom : []) {
-            if (typeof item?.reference === 'string') {
-                references.push(normalizeReference(item.reference));
+            if (typeof item?.reference !== 'string') {
+                continue;
+            }
+            const reference = normalizeReference(item.reference);
+            if (!sectionReferences || sectionReferences.has(reference)) {
+                references.push(reference);
             }
         }
     } else if (converted?.resourceType !== 'MedicationStatement') {
@@ -188,7 +219,8 @@ const idOf = (reference: string): string => reference.split('/').at(-1) ?? refer
 // whose id it reused; any other resource with no source reference falls back to the same Type/id.
 export function pairConvertedWithOriginals(
     converted: FhirResource[],
-    originals: OriginalFetchResult[]
+    originals: OriginalFetchResult[],
+    sectionReferences?: ReadonlySet<string>
 ): { pairs: ConvertedPair[]; unpairedOriginals: OriginalFetchResult[] } {
     const byReference = new Map(originals.map((original) => [normalizeReference(original.reference), original]));
     const used = new Set<string>();
@@ -199,7 +231,7 @@ export function pairConvertedWithOriginals(
         if (resource?.resourceType === 'MedicationStatement' && resource?.id) {
             matched = originals.filter((original) => idOf(original.reference) === resource.id);
         } else {
-            const sources = [...new Set(getSourceReferences(resource))];
+            const sources = [...new Set(getSourceReferences(resource, sectionReferences))];
             // With no explicit source reference, fall back to the same Type/id (resources that reuse the id).
             const references =
                 sources.length === 0 && resource?.resourceType && resource?.id

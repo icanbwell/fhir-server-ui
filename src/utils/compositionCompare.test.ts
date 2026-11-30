@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     classifyOriginalFetch,
+    collectAllSectionReferences,
     collectSectionReferences,
     diffResources,
     getSourceReferences,
@@ -9,6 +10,7 @@ import {
     findSectionsForReferences,
     stripExpectedDifferences,
     ConvertedPair,
+    FhirResource,
     OriginalUsage,
     mapWithConcurrency,
     normalizeReference,
@@ -630,5 +632,118 @@ describe('withTimeout', () => {
         await new Promise((resolve) => setTimeout(resolve, 40));
 
         expect(signal.aborted).toBe(false);
+    });
+});
+
+describe('collectAllSectionReferences', () => {
+    it('lists every section reference normalized to Type/id, fetchable or not, but not contained ones', () => {
+        const composition = {
+            section: [
+                {
+                    entry: [
+                        { reference: 'Observation/o1' },
+                        { reference: 'https://x.example.test/4_0_0/Observation/o2/_history/3' },
+                        { reference: 'Binary/b1' },
+                        { reference: '#contained' },
+                    ],
+                    section: [{ entry: [{ reference: 'Condition/c1' }] }],
+                },
+            ],
+        };
+        expect([...collectAllSectionReferences(composition)].sort()).toEqual(
+            ['Binary/b1', 'Condition/c1', 'Observation/o1', 'Observation/o2'].sort()
+        );
+    });
+
+    it('returns an empty set for a Composition with no sections', () => {
+        expect(collectAllSectionReferences({}).size).toBe(0);
+    });
+});
+
+describe('getSourceReferences with the Composition\'s section references', () => {
+    const observation = { resourceType: 'Observation', derivedFrom: [{ reference: 'Observation/parent' }, { reference: 'Observation/o1' }] };
+
+    it('counts only derivedFrom entries the Composition lists as source links', () => {
+        expect(getSourceReferences(observation, new Set(['Observation/o1']))).toEqual(['Observation/o1']);
+    });
+
+    it('counts every derivedFrom entry when the set is not given (previous behaviour)', () => {
+        expect(getSourceReferences(observation)).toEqual(['Observation/parent', 'Observation/o1']);
+    });
+
+    it('does not change how other resource types find their sources', () => {
+        const condition = {
+            resourceType: 'Condition',
+            extension: [{ url: SOURCE_RESOURCE_EXTENSION_URL, valueReference: { reference: 'Condition/c1' } }],
+        };
+        expect(getSourceReferences(condition, new Set())).toEqual(['Condition/c1']);
+    });
+});
+
+// Run through pairConvertedWithOriginals, not a hand-built pair: a hand-built pair is what hid this gap, because it
+// skipped the step that turns a converted Observation's derivedFrom entries into source references.
+describe('an Observation that keeps a real derivedFrom link, paired end to end', () => {
+    const original: OriginalFetchResult = {
+        reference: 'Observation/o1',
+        status: 'ok',
+        resource: { resourceType: 'Observation', id: 'o1', status: 'final', derivedFrom: [{ reference: 'Observation/parent' }] },
+    };
+    const inComposition = new Set(['Observation/o1']);
+    const compareEndToEnd = (converted: FhirResource, sectionReferences?: ReadonlySet<string>) => {
+        const { pairs } = pairConvertedWithOriginals([converted], [original], sectionReferences);
+        return { pair: pairs[0], verdict: comparePair(pairs[0], classifyOriginalUsage(pairs, [original])) };
+    };
+
+    it('matches when the converter kept the real link and added its own source link', () => {
+        const { pair, verdict } = compareEndToEnd(
+            {
+                resourceType: 'Observation',
+                id: 'conv',
+                status: 'final',
+                derivedFrom: [{ reference: 'Observation/parent' }, { reference: 'Observation/o1' }],
+            },
+            inComposition
+        );
+        expect(pair.unmatchedReferences).toEqual([]);
+        expect(pair.originals.map((o) => o.reference)).toEqual(['Observation/o1']);
+        expect(verdict).toEqual({ kind: 'identical' });
+    });
+
+    it('still reports a difference when the converter dropped the real link', () => {
+        const { verdict } = compareEndToEnd(
+            { resourceType: 'Observation', id: 'conv', status: 'final', derivedFrom: [{ reference: 'Observation/o1' }] },
+            inComposition
+        );
+        expect(verdict.kind).toBe('differs');
+        expect(verdict.kind === 'differs' && verdict.diff).toEqual([
+            { path: 'derivedFrom[0].reference', kind: 'removed', original: 'Observation/parent' },
+        ]);
+    });
+
+    it('treats a real link as a missing source when the set is not given (what the previous behaviour did)', () => {
+        const { pair, verdict } = compareEndToEnd({
+            resourceType: 'Observation',
+            id: 'conv',
+            status: 'final',
+            derivedFrom: [{ reference: 'Observation/parent' }, { reference: 'Observation/o1' }],
+        });
+        expect(pair.unmatchedReferences).toEqual(['Observation/parent']);
+        expect(verdict.kind).toBe('not-compared');
+    });
+
+    // Known limit, by design: a link that is also listed in the Composition cannot be told from a source, so a
+    // pair with it unfetched is not compared (safe: never a false match).
+    it('is not compared when the real link is also listed in the Composition and was not fetched', () => {
+        const { pair, verdict } = compareEndToEnd(
+            {
+                resourceType: 'Observation',
+                id: 'conv',
+                status: 'final',
+                derivedFrom: [{ reference: 'Observation/parent' }, { reference: 'Observation/o1' }],
+            },
+            new Set(['Observation/o1', 'Observation/parent'])
+        );
+        expect(pair.unmatchedReferences).toEqual(['Observation/parent']);
+        expect(verdict.kind).toBe('not-compared');
     });
 });

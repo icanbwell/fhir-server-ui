@@ -17,8 +17,12 @@ export type Leaf = { path: string; value: string };
 export type CrossCheck = {
     // Composition rows with text for this resource; 0 means the cross-check had nothing to compare.
     rowCount: number;
-    // Composition said it, converted does not contain it: the mapper dropped or changed it (converter).
+    // Composition said it, converted does not contain it anywhere, typed field or narrative: the mapper
+    // dropped or changed it (converter).
     rowsMissingFromConverted: CompositionRow[];
+    // Composition said it, no typed field holds it, but the converted resource's narrative (text.div) does.
+    // Neutral: the converter keeps rows it has no field for in the narrative, so nothing is lost.
+    rowsKeptInNarrative: CompositionRow[];
     // Converted has it, no Composition row says it: invented, defaulted or transformed (converter).
     convertedNotInComposition: Leaf[];
     // Original has it, no Composition row says it: the Composition left it out (upstream).
@@ -82,6 +86,13 @@ export function resourceLeaves(resource: FhirResource): Leaf[] {
 // A row that says "Unknown" (or similar) is the Composition saying it has no value, not a value the
 // converter should carry, so it is not a claim to check.
 const PLACEHOLDER_VALUES = new Set(['unknown', 'n/a', 'na', 'none', 'null', 'not specified', 'not available', '-', '—']);
+// The converted resource's narrative as plain text, one ` | ` between cells so a title never runs into the
+// next value. The converter writes every Composition row (mapped or not) into text.div as a table.
+function narrativeText(resource: FhirResource): string {
+    const html = String(resource?.text?.div ?? '').replace(/<\/(td|th|tr|p|div)>/gi, ' | ');
+    return new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
+}
+
 const isPlaceholder = (value: string): boolean => PLACEHOLDER_VALUES.has(value.toLowerCase().trim());
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
@@ -129,6 +140,7 @@ export function crossCheck({
         return {
             rowCount: 0,
             rowsMissingFromConverted: [],
+            rowsKeptInNarrative: [],
             convertedNotInComposition: [],
             originalNotInComposition: [],
         };
@@ -139,9 +151,16 @@ export function crossCheck({
     const originalLeaves = originals.flatMap(resourceLeaves);
     const originalValues = originalLeaves.map((leaf) => leaf.value);
 
+    const narrative = asWords(narrativeText(converted));
+    const inNarrative = (row: CompositionRow): boolean =>
+        narrative.includes(asWords(row.title)) && narrative.includes(asWords(row.value));
+    const claims = rows.filter((row) => !isPlaceholder(row.value));
+    const notInTypedFields = claims.filter((row) => !appearsIn(row.value, convertedValues));
+
     return {
         rowCount: rows.length,
-        rowsMissingFromConverted: rows.filter((row) => !isPlaceholder(row.value) && !appearsIn(row.value, convertedValues)),
+        rowsMissingFromConverted: notInTypedFields.filter((row) => !inNarrative(row)),
+        rowsKeptInNarrative: notInTypedFields.filter(inNarrative),
         convertedNotInComposition: convertedLeaves.filter(
             (leaf) => !appearsIn(leaf.value, rowValues) && !appearsIn(leaf.value, originalValues)
         ),

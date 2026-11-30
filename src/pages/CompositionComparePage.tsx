@@ -219,18 +219,21 @@ const DivergenceGroup = ({
     owner,
     hint,
     items,
+    neutral = false,
 }: {
     title: string;
     owner: string;
     hint: string;
     items: string[];
+    // Informational: listed for completeness, not a lead, so it never turns the count orange.
+    neutral?: boolean;
 }) => (
     <Box sx={{ mb: 1.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <Typography variant="body2" sx={{ fontWeight: 600 }}>
                 {title}
             </Typography>
-            <Chip size="small" label={items.length} color={items.length ? 'warning' : 'default'} />
+            <Chip size="small" label={items.length} color={items.length && !neutral ? 'warning' : 'default'} />
             <Chip size="small" variant="outlined" label={owner} />
         </Box>
         <Typography variant="caption" color="text.secondary" component="div">
@@ -266,8 +269,15 @@ const Divergence = ({ check, hasOriginal }: { check: CrossCheck; hasOriginal: bo
             <DivergenceGroup
                 title="Composition says it, converted does not"
                 owner="converter"
-                hint="The mapper dropped or changed a value the Composition carried."
+                hint="Neither a typed field nor the narrative holds a value the Composition carried: the mapper dropped or changed it."
                 items={check.rowsMissingFromConverted.map((row) => `${row.title}: ${row.value}`)}
+            />
+            <DivergenceGroup
+                title="Kept in the narrative only"
+                owner="expected"
+                neutral
+                hint="No typed field holds these, but the converted resource's narrative (text.div) does, so nothing is lost. The converter keeps rows it has no field for there."
+                items={check.rowsKeptInNarrative.map((row) => `${row.title}: ${row.value}`)}
             />
             <DivergenceGroup
                 title="Converted has it, Composition does not say it"

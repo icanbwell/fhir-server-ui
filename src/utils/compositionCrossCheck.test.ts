@@ -190,6 +190,7 @@ describe('crossCheck', () => {
         ).toEqual({
             rowCount: 0,
             rowsMissingFromConverted: [],
+            rowsKeptInNarrative: [],
             convertedNotInComposition: [],
             originalNotInComposition: [],
         });
@@ -220,6 +221,62 @@ describe('crossCheck', () => {
             converted: { resourceType: 'Condition', code: { coding: [{ code: '44054006', display: 'Diabetes' }] } },
         });
         expect(result.convertedNotInComposition).toEqual([]);
+    });
+
+    describe('narrative (text.div)', () => {
+        const narrative = (...cells: [string, string][]) => ({
+            status: 'generated',
+            div: `<div xmlns="http://www.w3.org/1999/xhtml"><table><tbody>${cells
+                .map(([title, value]) => `<tr><th>${title}</th><td>${value}</td></tr>`)
+                .join('')}</tbody></table></div>`,
+        });
+
+        it('treats a row held only in the narrative as kept, not lost', () => {
+            const result = crossCheck({
+                rows: [{ title: 'Is Chronic', value: 'Yes' }],
+                converted: { resourceType: 'Condition', code: { text: 'x' }, text: narrative(['Is Chronic', 'Yes']) },
+            });
+            expect(result.rowsKeptInNarrative).toEqual([{ title: 'Is Chronic', value: 'Yes' }]);
+            expect(result.rowsMissingFromConverted).toEqual([]);
+        });
+
+        it('still flags a row missing from both the typed fields and the narrative', () => {
+            const result = crossCheck({
+                rows: [{ title: 'Severity', value: 'Moderate' }],
+                converted: { resourceType: 'Condition', text: narrative(['Condition Name', 'Diabetes']) },
+            });
+            expect(result.rowsMissingFromConverted).toEqual([{ title: 'Severity', value: 'Moderate' }]);
+            expect(result.rowsKeptInNarrative).toEqual([]);
+        });
+
+        it('needs the title and the value in the narrative, not just the value', () => {
+            const result = crossCheck({
+                rows: [{ title: 'Is Chronic', value: 'Yes' }],
+                converted: { resourceType: 'Condition', text: narrative(['Reported', 'Yes']) },
+            });
+            expect(result.rowsMissingFromConverted).toHaveLength(1);
+        });
+
+        it('does not let a value run into the next cell, and decodes HTML entities', () => {
+            const result = crossCheck({
+                rows: [{ title: 'Name', value: 'Cold & flu' }, { title: 'Severity', value: 'Mild' }],
+                converted: {
+                    resourceType: 'Condition',
+                    text: { div: '<div><table><tr><th>Name</th><td>Cold &amp; flu</td></tr><tr><th>Severity</th><td>Mildly</td></tr></table></div>' },
+                },
+            });
+            expect(result.rowsKeptInNarrative).toEqual([{ title: 'Name', value: 'Cold & flu' }]);
+            expect(result.rowsMissingFromConverted).toEqual([{ title: 'Severity', value: 'Mild' }]);
+        });
+
+        it('keeps a row found in a typed field out of the narrative list', () => {
+            const result = crossCheck({
+                rows: [{ title: 'Name', value: 'Diabetes' }],
+                converted: { resourceType: 'Condition', code: { text: 'Diabetes' }, text: narrative(['Name', 'Diabetes']) },
+            });
+            expect(result.rowsKeptInNarrative).toEqual([]);
+            expect(result.rowsMissingFromConverted).toEqual([]);
+        });
     });
 
     it('reports nothing for the original when none is given', () => {

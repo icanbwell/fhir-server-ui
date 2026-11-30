@@ -162,6 +162,29 @@ describe('CompositionComparePage', () => {
         expect(screen.getAllByText(/converter suspect/).length).toBeGreaterThan(0);
     });
 
+    it('lists a row held only in the converted narrative as kept, not as a converter suspect', async () => {
+        respond({ status: 200, json: { resourceType: 'Condition', id: 'c1', code: { text: 'converted' } } });
+        mapCompositionMock.mockReturnValue({
+            resources: [
+                {
+                    ...converted,
+                    text: {
+                        status: 'generated',
+                        div: '<div xmlns="http://www.w3.org/1999/xhtml"><table><tr><th>Name</th><td>zebra stripes</td></tr></table></div>',
+                    },
+                },
+            ],
+            report: emptyReport,
+        });
+
+        renderPage();
+
+        await waitFor(() => expect(screen.getByText('Kept in the narrative only')).toBeInTheDocument());
+        expect(screen.getByText('Name: zebra stripes')).toBeInTheDocument();
+        expect(screen.getByText('0 with converter suspects')).toBeInTheDocument();
+        expect(screen.queryByText(/converter suspect\(s\)/)).not.toBeInTheDocument();
+    });
+
     it('shows an unreadable original as not compared, not as a mapper error or a diff', async () => {
         respond({
             status: 403,

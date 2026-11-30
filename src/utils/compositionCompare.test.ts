@@ -438,3 +438,31 @@ describe('comparePair failure detail', () => {
         expect(comparePair(pair, new Map())).toEqual({ kind: 'not-compared', reason: 'fetch failed (HTTP 502)' });
     });
 });
+
+describe('mapWithConcurrency abort', () => {
+    it('starts no further work after the signal aborts, and rejects the unstarted slots with AbortError', async () => {
+        const controller = new AbortController();
+        const started: number[] = [];
+
+        const results = await mapWithConcurrency([1, 2, 3, 4, 5, 6], 2, async (n) => {
+            started.push(n);
+            if (n === 2) {
+                controller.abort();
+            }
+            return n;
+        }, controller.signal);
+
+        // Two workers: items 1 and 2 start before the abort lands; nothing starts after it.
+        expect(started).toEqual([1, 2]);
+        expect(results.slice(0, 2).map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+        results.slice(2).forEach((result) => {
+            expect(result.status).toBe('rejected');
+            expect((result as PromiseRejectedResult).reason.name).toBe('AbortError');
+        });
+    });
+
+    it('runs everything when the signal never aborts', async () => {
+        const results = await mapWithConcurrency([1, 2, 3], 2, async (n) => n, new AbortController().signal);
+        expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled']);
+    });
+});

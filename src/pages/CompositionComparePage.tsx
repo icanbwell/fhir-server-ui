@@ -522,7 +522,8 @@ const CompositionComparePage: React.FC = () => {
                             // Status code only, never the body: enough to tell a 500 from a 502 when debugging.
                             httpStatus: status === 'ok' ? undefined : original.status,
                         };
-                    }
+                    },
+                    controller.signal
                 );
                 if (cancelled) {
                     return;
@@ -617,7 +618,6 @@ const CompositionComparePage: React.FC = () => {
     const count = (kind: PairVerdict['kind']) =>
         verdicts.filter(({ verdict }) => verdict.kind === kind).length;
 
-    const sessionExpired = originals.some((original) => original.status === 'unauthorized');
     const unreadableCount = originals.filter((original) => original.status === 'unreadable').length;
     const notLoadedCount = originals.filter((original) => original.status === 'not-loaded').length;
 
@@ -631,12 +631,6 @@ const CompositionComparePage: React.FC = () => {
                 </Alert>
                 {isLoading && <Typography>Loading…</Typography>}
                 {errorMessage && <Alert severity="error">{errorMessage}</Alert>}
-                {sessionExpired && (
-                    <Alert severity="error" sx={{ mb: 2 }}>
-                        Session expired or not authorized (401). Log in again; originals below could
-                        not be compared.
-                    </Alert>
-                )}
                 {unreadableCount > 0 && (
                     <Alert severity="warning" sx={{ mb: 2 }}>
                         {unreadableCount} original(s) are unreadable with this token (no access).
@@ -727,7 +721,7 @@ const CompositionComparePage: React.FC = () => {
                         </Box>
                         {verdicts.map(({ pair, verdict, sections, check }, index) => (
                             <Accordion
-                                key={`${pair.converted.resourceType}-${pair.converted.id ?? index}-${verdict.kind}-${suspectCount(check)}`}
+                                key={`${pair.converted.resourceType}-${pair.converted.id ?? index}`}
                                 disableGutters
                                 // Anything that is not a clean match opens by default, up to a cap; details mount only
                                 // when opened so a large Composition does not render hundreds of JSON trees at once.

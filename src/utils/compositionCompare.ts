@@ -337,17 +337,24 @@ export function comparePair(
 }
 
 // Runs `worker` over `items` with at most `limit` in flight; results keep input order. A worker
-// error rejects only its own slot (settled result), never the others.
+// error rejects only its own slot (settled result), never the others. Once `signal` aborts, no further
+// item is started: the remaining slots are rejected with an AbortError without calling `worker`, so
+// work already queued stops issuing side effects (requests, request-log updates) after the caller left.
 export async function mapWithConcurrency<T, R>(
     items: readonly T[],
     limit: number,
-    worker: (item: T) => Promise<R>
+    worker: (item: T) => Promise<R>,
+    signal?: AbortSignal
 ): Promise<PromiseSettledResult<R>[]> {
     const results: PromiseSettledResult<R>[] = new Array(items.length);
     let next = 0;
     const run = async (): Promise<void> => {
         while (next < items.length) {
             const index = next++;
+            if (signal?.aborted) {
+                results[index] = { status: 'rejected', reason: new DOMException('Aborted', 'AbortError') };
+                continue;
+            }
             try {
                 results[index] = { status: 'fulfilled', value: await worker(items[index]) };
             } catch (reason) {

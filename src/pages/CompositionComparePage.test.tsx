@@ -256,6 +256,30 @@ describe('CompositionComparePage', () => {
         expect(signals.every((signal) => signal.aborted)).toBe(true);
     });
 
+    it('issues no further request after the page is left, so the request log is not overwritten', async () => {
+        const entries = Array.from({ length: 50 }, (_, index) => ({ reference: `Condition/c${index}` }));
+        getDataMock.mockImplementation(({ urlString, signal }: { urlString: string; signal: AbortSignal }) =>
+            urlString === '/4_0_0/Composition/comp1'
+                ? Promise.resolve({
+                      status: 200,
+                      json: { ...composition, section: [{ title: 'Conditions', entry: entries }] },
+                      incomplete: false,
+                  })
+                : new Promise((_resolve, reject) => {
+                      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+                  })
+        );
+
+        const { unmount } = renderPage();
+        // The composition plus the first five originals are in flight (concurrency 5).
+        await waitFor(() => expect(getDataMock).toHaveBeenCalledTimes(6));
+
+        unmount();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        expect(getDataMock).toHaveBeenCalledTimes(6);
+    });
+
     it('shows an unreadable original as not compared, not as a mapper error or a diff', async () => {
         respond({
             status: 403,
@@ -272,18 +296,6 @@ describe('CompositionComparePage', () => {
         ).toBeInTheDocument();
         expect(screen.queryByText(/Mapper error/)).not.toBeInTheDocument();
         expect(screen.queryByText('code.text')).not.toBeInTheDocument();
-    });
-
-    it('shows a re-login banner on 401', async () => {
-        respond({ status: 401, json: null });
-
-        renderPage();
-
-        await waitFor(() =>
-            expect(
-                screen.getByText(/Session expired or not authorized \(401\)/)
-            ).toBeInTheDocument()
-        );
     });
 
     it('reports a mapper exception as a mapper error, separate from fetch problems', async () => {
@@ -354,9 +366,11 @@ describe('CompositionComparePage', () => {
         });
 
         it('hides expected differences by default and shows them when asked', async () => {
-            respond({ status: 200, json: { resourceType: 'Condition', id: 'c1', code: { text: 'converted' } } });
+            // The Composition row ("zebra stripes") is also in the converted resource, so this card has no converter
+            // suspects and starts collapsed.
+            respond({ status: 200, json: { resourceType: 'Condition', id: 'c1', code: { text: 'zebra stripes' } } });
             mapCompositionMock.mockReturnValue({
-                resources: [{ ...converted, code: { text: 'converted' } }],
+                resources: [{ ...converted, code: { text: 'zebra stripes' } }],
                 report: emptyReport,
             });
 
@@ -367,6 +381,8 @@ describe('CompositionComparePage', () => {
             fireEvent.click(screen.getByRole('switch', { name: /show expected differences/i }));
 
             await waitFor(() => expect(screen.getByText('3 difference(s)')).toBeInTheDocument());
+            // The card keeps the open/closed state the user left it in; flipping the switch must not reset it.
+            expect(screen.queryByText('Field differences (original vs converted)')).not.toBeInTheDocument();
             expect(screen.queryByText('matches original')).not.toBeInTheDocument();
         });
 

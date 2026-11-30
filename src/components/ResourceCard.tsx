@@ -80,6 +80,14 @@ const getCompositionSummaryLink = ({ uuid }: { uuid?: string }) =>
         tooltip: 'View Composition Summary',
     });
 
+// Dev-server only: the compare page's route does not exist in production builds.
+const getCompositionCompareLink = ({ uuid }: { uuid?: string }) =>
+    getResourceLinkAction({
+        to: `/composition-compare/4_0_0/Composition/${uuid}`,
+        label: 'Compare converted',
+        tooltip: 'Dev only: compare converted resources with the originals',
+    });
+
 const getCompositionIndexLink = ({ resource, uuid }: TGetIPSLinkProps) =>
     getResourceLinkAction({
         to: `/compositions/4_0_0/${resource.resourceType === 'Person' ? 'person.' : ''}${uuid}`,
@@ -239,6 +247,10 @@ const ResourceCard = ({
                         {resource.resourceType &&
                             compositionSummaryResourceTypes.includes(resource.resourceType.toString()) &&
                             getCompositionSummaryLink({ uuid: uuid?.toString() })}
+                        {import.meta.env.DEV &&
+                            resource.resourceType &&
+                            compositionSummaryResourceTypes.includes(resource.resourceType.toString()) &&
+                            getCompositionCompareLink({ uuid: uuid?.toString() })}
                         <Button>{open ? 'Close' : 'Open'}</Button>
                     </Box>
                 }

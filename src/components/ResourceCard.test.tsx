@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import ResourceCard from './ResourceCard';
 import { TResource } from '../types/resources/Resource';
 
@@ -68,5 +68,41 @@ describe('ResourceCard upload document link', () => {
         );
 
         expect(screen.queryByRole('link', { name: /upload document/i })).not.toBeInTheDocument();
+    });
+});
+
+describe('ResourceCard compare converted link (dev only)', () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+    });
+
+    const renderCard = (type: string) =>
+        render(
+            <MemoryRouter>
+                <ResourceCard index={0} resource={resource(type, 'comp-1')} expanded={false} />
+            </MemoryRouter>
+        );
+
+    it('links a Composition to the compare page on the dev server', () => {
+        renderCard('Composition');
+
+        expect(screen.getByRole('link', { name: /compare converted/i })).toHaveAttribute(
+            'href',
+            '/composition-compare/4_0_0/Composition/comp-1'
+        );
+    });
+
+    it('does not link a Composition to the compare page outside the dev server', () => {
+        vi.stubEnv('DEV', false);
+
+        renderCard('Composition');
+
+        expect(screen.queryByRole('link', { name: /compare converted/i })).not.toBeInTheDocument();
+    });
+
+    it('does not show the compare link for other resource types', () => {
+        renderCard('Condition');
+
+        expect(screen.queryByRole('link', { name: /compare converted/i })).not.toBeInTheDocument();
     });
 });

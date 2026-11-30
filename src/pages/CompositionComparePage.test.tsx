@@ -65,7 +65,12 @@ const composition = {
         {
             title: 'Conditions',
             entry: [{ reference: 'Condition/c1' }],
-            section: [{ title: 'Name' }],
+            section: [
+                {
+                    title: 'Name',
+                    text: { status: 'generated', div: '<div>zebra stripes</div>' },
+                },
+            ],
         },
     ],
 };
@@ -142,6 +147,19 @@ describe('CompositionComparePage', () => {
 
         await waitFor(() => expect(screen.getByText('section-rows: Name')).toBeInTheDocument());
         expect(screen.getByText('In the Composition')).toBeInTheDocument();
+    });
+
+    it('flags a Composition row the converted resource does not contain as a converter suspect', async () => {
+        respond({
+            status: 200,
+            json: { resourceType: 'Condition', id: 'c1', code: { text: 'original' } },
+        });
+
+        renderPage();
+
+        await waitFor(() => expect(screen.getByText('Name: zebra stripes')).toBeInTheDocument());
+        expect(screen.getByText('Composition says it, converted does not')).toBeInTheDocument();
+        expect(screen.getAllByText(/converter suspect/).length).toBeGreaterThan(0);
     });
 
     it('shows an unreadable original as not compared, not as a mapper error or a diff', async () => {

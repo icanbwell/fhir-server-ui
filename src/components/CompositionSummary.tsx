@@ -23,6 +23,7 @@ import {
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import CodeIcon from '@mui/icons-material/Code';
+import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
 import SearchIcon from '@mui/icons-material/Search';
 import { TComposition } from '../types/resources/Composition';
 import { TCompositionSection } from '../types/partials/CompositionSection';
@@ -34,6 +35,8 @@ import DateValue from './DateValue';
 type TCompositionSummaryProps = {
     resource: TComposition;
     rawJsonHref?: string;
+    // Dev-only link to the converted-vs-original compare page; omitted outside the dev server.
+    compareHref?: string;
 };
 
 // Narrative.div is XHTML per the FHIR spec — it may arrive wrapped in a
@@ -217,7 +220,7 @@ export const SectionGroup = ({ sections }: { sections?: TCompositionSection[] })
     return <>{blocks}</>;
 };
 
-const CompositionSummary = ({ resource, rawJsonHref }: TCompositionSummaryProps) => {
+const CompositionSummary = ({ resource, rawJsonHref, compareHref }: TCompositionSummaryProps) => {
     const [searchQuery, setSearchQuery] = useState('');
     const sections = resource.section;
     const sectionCount = sections?.length || 0;
@@ -253,19 +256,34 @@ const CompositionSummary = ({ resource, rawJsonHref }: TCompositionSummaryProps)
                         {sectionCount} section{sectionCount === 1 ? '' : 's'}
                     </Typography>
                 </Box>
-                {rawJsonHref && (
-                    <Tooltip title="View the raw JSON of this resource" arrow placement="top">
-                        <Link
-                            href={rawJsonHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            sx={{ display: 'flex', alignItems: 'center', gap: 0.5, textDecoration: 'none' }}
-                        >
-                            <CodeIcon fontSize="small" />
-                            View Raw JSON
-                        </Link>
-                    </Tooltip>
-                )}
+                <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
+                    {compareHref && (
+                        <Tooltip title="Dev only: compare converted resources with the originals" arrow placement="top">
+                            <Link
+                                href={compareHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                sx={{ display: 'flex', alignItems: 'center', gap: 0.5, textDecoration: 'none' }}
+                            >
+                                <CompareArrowsIcon fontSize="small" />
+                                Compare converted
+                            </Link>
+                        </Tooltip>
+                    )}
+                    {rawJsonHref && (
+                        <Tooltip title="View the raw JSON of this resource" arrow placement="top">
+                            <Link
+                                href={rawJsonHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                sx={{ display: 'flex', alignItems: 'center', gap: 0.5, textDecoration: 'none' }}
+                            >
+                                <CodeIcon fontSize="small" />
+                                View Raw JSON
+                            </Link>
+                        </Tooltip>
+                    )}
+                </Box>
             </Box>
 
             <Card sx={{ mb: 3 }}>

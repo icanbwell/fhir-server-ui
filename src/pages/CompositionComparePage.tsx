@@ -47,6 +47,7 @@ import {
     OriginalUsage,
     pairConvertedWithOriginals,
 } from '../utils/compositionCompare';
+import { CrossCheck, crossCheck, extractRows } from '../utils/compositionCrossCheck';
 
 const FETCH_CONCURRENCY = 5;
 
@@ -68,13 +69,42 @@ const STATUS_COLOR: Record<OriginalStatus, 'success' | 'warning' | 'error' | 'de
 
 // What each mapper-report list means for someone hunting converter bugs.
 const REPORT_SECTIONS: { key: keyof MappingReport; label: string; meaning: string }[] = [
-    { key: 'unknownRows', label: 'Unknown rows', meaning: 'Composition rows the mapper has no rule for. Their data is not in the typed fields.' },
-    { key: 'unparsedRows', label: 'Unparsed rows', meaning: 'Rows the mapper has a rule for but could not turn into a field value.' },
-    { key: 'defaultedRequired', label: 'Defaulted required fields', meaning: 'Required fields the Composition did not supply; the mapper filled in a value.' },
-    { key: 'missingRequired', label: 'Missing required fields', meaning: 'Required fields still empty after mapping.' },
-    { key: 'mergeIssues', label: 'Merge issues', meaning: 'Rules the rebuilt resource breaks, so the server $merge would reject it.' },
-    { key: 'unmappedResourceTypes', label: 'Unmapped resource types', meaning: 'Referenced resource types the mapper has no mapping for.' },
-    { key: 'skippedCompositionTypes', label: 'Skipped Composition types', meaning: 'Composition type codes with no domain mapping, so nothing was converted.' },
+    {
+        key: 'unknownRows',
+        label: 'Unknown rows',
+        meaning:
+            'Composition rows the mapper has no rule for. Their data is not in the typed fields.',
+    },
+    {
+        key: 'unparsedRows',
+        label: 'Unparsed rows',
+        meaning: 'Rows the mapper has a rule for but could not turn into a field value.',
+    },
+    {
+        key: 'defaultedRequired',
+        label: 'Defaulted required fields',
+        meaning: 'Required fields the Composition did not supply; the mapper filled in a value.',
+    },
+    {
+        key: 'missingRequired',
+        label: 'Missing required fields',
+        meaning: 'Required fields still empty after mapping.',
+    },
+    {
+        key: 'mergeIssues',
+        label: 'Merge issues',
+        meaning: 'Rules the rebuilt resource breaks, so the server $merge would reject it.',
+    },
+    {
+        key: 'unmappedResourceTypes',
+        label: 'Unmapped resource types',
+        meaning: 'Referenced resource types the mapper has no mapping for.',
+    },
+    {
+        key: 'skippedCompositionTypes',
+        label: 'Skipped Composition types',
+        meaning: 'Composition type codes with no domain mapping, so nothing was converted.',
+    },
 ];
 
 const formatReportItem = (item: unknown): string => {
@@ -88,14 +118,24 @@ const formatReportItem = (item: unknown): string => {
 const preview = (value: unknown): string => (value === undefined ? '' : JSON.stringify(value));
 
 const reportCount = (report: MappingReport): number =>
-    REPORT_SECTIONS.reduce((total, { key }) => total + ((report[key] as unknown[] | undefined)?.length ?? 0), 0);
+    REPORT_SECTIONS.reduce(
+        (total, { key }) => total + ((report[key] as unknown[] | undefined)?.length ?? 0),
+        0
+    );
 
-const VERDICT_ORDER: Record<PairVerdict['kind'], number> = { differs: 0, 'not-compared': 1, 'converted-only': 2, identical: 3 };
+const VERDICT_ORDER: Record<PairVerdict['kind'], number> = {
+    differs: 0,
+    'not-compared': 1,
+    'converted-only': 2,
+    identical: 3,
+};
 
 const verdictChip = (verdict: PairVerdict) => {
     switch (verdict.kind) {
         case 'differs':
-            return <Chip size="small" color="error" label={`${verdict.diff.length} difference(s)`} />;
+            return (
+                <Chip size="small" color="error" label={`${verdict.diff.length} difference(s)`} />
+            );
         case 'identical':
             return <Chip size="small" color="success" label="matches original" />;
         case 'not-compared':
@@ -109,22 +149,36 @@ const MapperReport = ({ report }: { report: MappingReport }) => (
     <Box sx={{ mb: 3 }}>
         <Typography variant="h6">2. What the mapper skipped or guessed</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-            Each item names a resource type and a row or field, never a value. A non-zero count is a gap in the converter.
+            Each item names a resource type and a row or field, never a value. A non-zero count is a
+            gap in the converter.
         </Typography>
         {REPORT_SECTIONS.map(({ key, label, meaning }) => {
             const items = (report[key] as unknown[] | undefined) ?? [];
             return (
-                <Accordion key={key} disabled={items.length === 0} disableGutters defaultExpanded={items.length > 0}>
+                <Accordion
+                    key={key}
+                    disabled={items.length === 0}
+                    disableGutters
+                    defaultExpanded={items.length > 0}
+                >
                     <AccordionSummary>
                         <Typography sx={{ mr: 2 }}>{label}</Typography>
-                        <Chip size="small" label={items.length} color={items.length ? 'warning' : 'default'} />
+                        <Chip
+                            size="small"
+                            label={items.length}
+                            color={items.length ? 'warning' : 'default'}
+                        />
                     </AccordionSummary>
                     <AccordionDetails>
                         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
                             {meaning}
                         </Typography>
                         {items.map((item, index) => (
-                            <Typography key={index} variant="body2" sx={{ fontFamily: 'monospace' }}>
+                            <Typography
+                                key={index}
+                                variant="body2"
+                                sx={{ fontFamily: 'monospace' }}
+                            >
                                 {formatReportItem(item)}
                             </Typography>
                         ))}
@@ -135,7 +189,13 @@ const MapperReport = ({ report }: { report: MappingReport }) => (
     </Box>
 );
 
-const OriginalChips = ({ originals, usage }: { originals: OriginalFetchResult[]; usage: Map<string, OriginalUsage> }) => (
+const OriginalChips = ({
+    originals,
+    usage,
+}: {
+    originals: OriginalFetchResult[];
+    usage: Map<string, OriginalUsage>;
+}) => (
     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
         {originals.map((original) => (
             <Chip
@@ -151,7 +211,93 @@ const OriginalChips = ({ originals, usage }: { originals: OriginalFetchResult[];
     </Box>
 );
 
-const Column = ({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) => (
+const suspectCount = (check: CrossCheck): number =>
+    check.rowsMissingFromConverted.length + check.convertedNotInComposition.length;
+
+const DivergenceGroup = ({
+    title,
+    owner,
+    hint,
+    items,
+}: {
+    title: string;
+    owner: string;
+    hint: string;
+    items: string[];
+}) => (
+    <Box sx={{ mb: 1.5 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                {title}
+            </Typography>
+            <Chip size="small" label={items.length} color={items.length ? 'warning' : 'default'} />
+            <Chip size="small" variant="outlined" label={owner} />
+        </Box>
+        <Typography variant="caption" color="text.secondary" component="div">
+            {hint}
+        </Typography>
+        {items.map((item, index) => (
+            <Typography key={index} variant="body2" sx={{ fontFamily: 'monospace' }}>
+                {item}
+            </Typography>
+        ))}
+    </Box>
+);
+
+// Which hop lost or changed a value. Matches by value, not by field, so a hit means "look here".
+const Divergence = ({ check, hasOriginal }: { check: CrossCheck; hasOriginal: boolean }) => {
+    if (check.rowCount === 0) {
+        return (
+            <Alert severity="info" sx={{ mt: 2 }}>
+                The Composition has no field rows for this resource, so there is nothing to
+                cross-check it against.
+            </Alert>
+        );
+    }
+    return (
+        <Box sx={{ mt: 2 }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                Where did it diverge?
+            </Typography>
+            <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 1 }}>
+                Compares values, not fields (case, spacing and dates by day are ignored), so treat
+                each line as a lead, not proof.
+            </Typography>
+            <DivergenceGroup
+                title="Composition says it, converted does not"
+                owner="converter"
+                hint="The mapper dropped or changed a value the Composition carried."
+                items={check.rowsMissingFromConverted.map((row) => `${row.title}: ${row.value}`)}
+            />
+            <DivergenceGroup
+                title="Converted has it, Composition does not say it"
+                owner="converter"
+                hint="The mapper added, defaulted or transformed a value."
+                items={check.convertedNotInComposition.map((leaf) => `${leaf.path}: ${leaf.value}`)}
+            />
+            {hasOriginal && (
+                <DivergenceGroup
+                    title="Original has it, Composition does not say it"
+                    owner="composition service"
+                    hint="Upstream: the Composition never carried it, so the converter could not."
+                    items={check.originalNotInComposition.map(
+                        (leaf) => `${leaf.path}: ${leaf.value}`
+                    )}
+                />
+            )}
+        </Box>
+    );
+};
+
+const Column = ({
+    title,
+    subtitle,
+    children,
+}: {
+    title: string;
+    subtitle: string;
+    children: React.ReactNode;
+}) => (
     <Box sx={{ minWidth: 0 }}>
         <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
             {title}
@@ -169,21 +315,20 @@ const Column = ({ title, subtitle, children }: { title: string; subtitle: string
 const PairDetails = ({
     pair,
     verdict,
-    composition,
+    sections,
+    check,
 }: {
     pair: ConvertedPair;
     verdict: PairVerdict;
-    composition: FhirResource;
+    sections: FhirResource[];
+    check: CrossCheck;
 }) => {
-    const sections = findSectionsForReferences(composition, [
-        ...pair.originals.map((original) => original.reference),
-        ...getSourceReferences(pair.converted),
-    ]);
     return (
         <Box>
             {verdict.kind === 'converted-only' && (
                 <Alert severity="info" sx={{ mb: 2 }}>
-                    No original is paired with this resource. Check that the Composition section references it, and that the source link was written.
+                    No original is paired with this resource. Check that the Composition section
+                    references it, and that the source link was written.
                 </Alert>
             )}
             {verdict.kind === 'not-compared' && (
@@ -196,9 +341,18 @@ const PairDetails = ({
                     No field differences.
                 </Alert>
             )}
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'repeat(3, minmax(0, 1fr))' }, gap: 2, alignItems: 'start' }}>
+            <Box
+                sx={{
+                    display: 'grid',
+                    gridTemplateColumns: { xs: '1fr', lg: 'repeat(3, minmax(0, 1fr))' },
+                    gap: 2,
+                    alignItems: 'start',
+                }}
+            >
                 <Column title="Original" subtitle="The FHIR resource the Composition summarizes">
-                    {pair.originals.length === 0 && <Typography variant="body2">None paired.</Typography>}
+                    {pair.originals.length === 0 && (
+                        <Typography variant="body2">None paired.</Typography>
+                    )}
                     {pair.originals.map((original) => (
                         <Box key={original.reference} sx={{ mb: 1 }}>
                             <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
@@ -207,13 +361,22 @@ const PairDetails = ({
                             {original.resource ? (
                                 <PreJson data={original.resource} />
                             ) : (
-                                <Typography variant="body2">{STATUS_LABEL[original.status]}</Typography>
+                                <Typography variant="body2">
+                                    {STATUS_LABEL[original.status]}
+                                </Typography>
                             )}
                         </Box>
                     ))}
                 </Column>
-                <Column title="In the Composition" subtitle="The section rows the mapper reads (field, value)">
-                    {sections.length === 0 && <Typography variant="body2">No Composition section lists this resource.</Typography>}
+                <Column
+                    title="In the Composition"
+                    subtitle="The section rows the mapper reads (field, value)"
+                >
+                    {sections.length === 0 && (
+                        <Typography variant="body2">
+                            No Composition section lists this resource.
+                        </Typography>
+                    )}
                     {sections.map((section, index) => (
                         <Box key={index} sx={{ mb: 1 }}>
                             <Typography variant="body2" sx={{ fontWeight: 600 }}>
@@ -223,10 +386,17 @@ const PairDetails = ({
                         </Box>
                     ))}
                 </Column>
-                <Column title="Converted" subtitle="The resource the mapper rebuilt from the Composition">
+                <Column
+                    title="Converted"
+                    subtitle="The resource the mapper rebuilt from the Composition"
+                >
                     <PreJson data={pair.converted} />
                 </Column>
             </Box>
+            <Divergence
+                check={check}
+                hasOriginal={pair.originals.some((original) => original.resource)}
+            />
             {verdict.kind === 'differs' && (
                 <Box sx={{ mt: 2 }}>
                     <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
@@ -244,12 +414,24 @@ const PairDetails = ({
                         <TableBody>
                             {verdict.diff.map((entry) => (
                                 <TableRow key={entry.path}>
-                                    <TableCell sx={{ fontFamily: 'monospace' }}>{entry.path}</TableCell>
-                                    <TableCell>
-                                        {{ added: 'only in converted', removed: 'missing from converted', changed: 'changed' }[entry.kind]}
+                                    <TableCell sx={{ fontFamily: 'monospace' }}>
+                                        {entry.path}
                                     </TableCell>
-                                    <TableCell sx={{ fontFamily: 'monospace' }}>{preview(entry.original)}</TableCell>
-                                    <TableCell sx={{ fontFamily: 'monospace' }}>{preview(entry.converted)}</TableCell>
+                                    <TableCell>
+                                        {
+                                            {
+                                                added: 'only in converted',
+                                                removed: 'missing from converted',
+                                                changed: 'changed',
+                                            }[entry.kind]
+                                        }
+                                    </TableCell>
+                                    <TableCell sx={{ fontFamily: 'monospace' }}>
+                                        {preview(entry.original)}
+                                    </TableCell>
+                                    <TableCell sx={{ fontFamily: 'monospace' }}>
+                                        {preview(entry.converted)}
+                                    </TableCell>
                                 </TableRow>
                             ))}
                         </TableBody>
@@ -290,22 +472,36 @@ const CompositionComparePage: React.FC = () => {
             setComposition(null);
             setOriginals([]);
             try {
-                const response = await baseApi.getData({ urlString: `/4_0_0/Composition/${encodeURIComponent(id)}` });
+                const response = await baseApi.getData({
+                    urlString: `/4_0_0/Composition/${encodeURIComponent(id)}`,
+                });
                 if (cancelled) {
                     return;
                 }
                 if (response.json?.resourceType !== 'Composition') {
-                    setErrorMessage(`Could not load Composition (${response.status ?? 'no response'}).`);
+                    setErrorMessage(
+                        `Could not load Composition (${response.status ?? 'no response'}).`
+                    );
                     return;
                 }
                 setComposition(response.json);
 
                 const references = collectSectionReferences(response.json);
-                const settled = await mapWithConcurrency(references, FETCH_CONCURRENCY, async (reference) => {
-                    const original = await baseApi.getData({ urlString: `/4_0_0/${reference}` });
-                    const status = classifyOriginalFetch(original.status, original.json);
-                    return { reference, status, resource: status === 'ok' ? original.json : undefined };
-                });
+                const settled = await mapWithConcurrency(
+                    references,
+                    FETCH_CONCURRENCY,
+                    async (reference) => {
+                        const original = await baseApi.getData({
+                            urlString: `/4_0_0/${reference}`,
+                        });
+                        const status = classifyOriginalFetch(original.status, original.json);
+                        return {
+                            reference,
+                            status,
+                            resource: status === 'ok' ? original.json : undefined,
+                        };
+                    }
+                );
                 if (cancelled) {
                     return;
                 }
@@ -341,7 +537,9 @@ const CompositionComparePage: React.FC = () => {
             return null;
         }
         try {
-            return { result: new CompositionResourceMapper().mapComposition(composition as FhirResource) };
+            return {
+                result: new CompositionResourceMapper().mapComposition(composition as FhirResource),
+            };
         } catch (error) {
             return { error: error instanceof Error ? error.message : 'Mapper failed' };
         }
@@ -355,11 +553,36 @@ const CompositionComparePage: React.FC = () => {
     const verdicts = useMemo(
         () =>
             pairs
-                .map((pair) => ({ pair, verdict: comparePair(pair, usage, { ignoreExpected: !showExpected }) }))
-                .sort((x, y) => VERDICT_ORDER[x.verdict.kind] - VERDICT_ORDER[y.verdict.kind]),
-        [pairs, usage, showExpected]
+                .map((pair) => {
+                    const sections = composition
+                        ? findSectionsForReferences(composition as FhirResource, [
+                              ...pair.originals.map((original) => original.reference),
+                              ...getSourceReferences(pair.converted),
+                          ])
+                        : [];
+                    const verdict = comparePair(pair, usage, { ignoreExpected: !showExpected });
+                    // Every readable original joins the cross-check (a merged section has several).
+                    const readableOriginals = pair.originals.flatMap((original) =>
+                        original.resource ? [original.resource] : []
+                    );
+                    const check = crossCheck({
+                        rows: extractRows(sections),
+                        converted: pair.converted,
+                        originals: readableOriginals,
+                    });
+                    return { pair, verdict, sections, check };
+                })
+                // Problems first: anything wrong with the converter's output before clean or uncomparable resources.
+                .sort(
+                    (x, y) =>
+                        Number(suspectCount(y.check) > 0 || y.verdict.kind === 'differs') -
+                            Number(suspectCount(x.check) > 0 || x.verdict.kind === 'differs') ||
+                        VERDICT_ORDER[x.verdict.kind] - VERDICT_ORDER[y.verdict.kind]
+                ),
+        [pairs, usage, showExpected, composition]
     );
-    const count = (kind: PairVerdict['kind']) => verdicts.filter(({ verdict }) => verdict.kind === kind).length;
+    const count = (kind: PairVerdict['kind']) =>
+        verdicts.filter(({ verdict }) => verdict.kind === kind).length;
 
     const sessionExpired = originals.some((original) => original.status === 'unauthorized');
     const unreadableCount = originals.filter((original) => original.status === 'unreadable').length;
@@ -369,18 +592,21 @@ const CompositionComparePage: React.FC = () => {
             <Header />
             <Box sx={{ flex: 1, width: '100%', padding: '20px', boxSizing: 'border-box' }}>
                 <Alert severity="info" sx={{ mb: 2 }}>
-                    Dev-only compare page. Read-only (GET). Data is shown in this browser session only and is never logged or saved.
+                    Dev-only compare page. Read-only (GET). Data is shown in this browser session
+                    only and is never logged or saved.
                 </Alert>
                 {isLoading && <Typography>Loading…</Typography>}
                 {errorMessage && <Alert severity="error">{errorMessage}</Alert>}
                 {sessionExpired && (
                     <Alert severity="error" sx={{ mb: 2 }}>
-                        Session expired or not authorized (401). Log in again; originals below could not be compared.
+                        Session expired or not authorized (401). Log in again; originals below could
+                        not be compared.
                     </Alert>
                 )}
                 {unreadableCount > 0 && (
                     <Alert severity="warning" sx={{ mb: 2 }}>
-                        {unreadableCount} original(s) are unreadable with this token (no access). They are shown as not compared, not as mapper errors.
+                        {unreadableCount} original(s) are unreadable with this token (no access).
+                        They are shown as not compared, not as mapper errors.
                     </Alert>
                 )}
                 {mapping?.error && (
@@ -390,18 +616,37 @@ const CompositionComparePage: React.FC = () => {
                 )}
                 {composition && (
                     <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                        How to read this: the mapper rebuilt standalone resources from the Composition. Section 1 shows each rebuilt
-                        resource next to the original FHIR resource and the Composition rows it was built from, and says whether it still
-                        matches the original; section 2 lists what the mapper skipped or had to guess. Problems are listed first.
+                        How to read this: the mapper rebuilt standalone resources from the
+                        Composition. Section 1 shows each rebuilt resource next to the original FHIR
+                        resource and the Composition rows it was built from, and says whether it
+                        still matches the original; section 2 lists what the mapper skipped or had
+                        to guess. Problems are listed first.
                     </Typography>
                 )}
                 {!isLoading && mapping?.result && (
                     <>
                         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 3 }}>
                             <Chip label={`${pairs.length} converted`} />
-                            <Chip color={count('differs') ? 'error' : 'default'} label={`${count('differs')} with differences`} />
-                            <Chip color={count('identical') ? 'success' : 'default'} label={`${count('identical')} match original`} />
-                            <Chip color={count('not-compared') ? 'warning' : 'default'} label={`${count('not-compared')} not compared`} />
+                            <Chip
+                                color={count('differs') ? 'error' : 'default'}
+                                label={`${count('differs')} with differences`}
+                            />
+                            <Chip
+                                color={
+                                    verdicts.filter(({ check }) => suspectCount(check) > 0).length
+                                        ? 'error'
+                                        : 'default'
+                                }
+                                label={`${verdicts.filter(({ check }) => suspectCount(check) > 0).length} with converter suspects`}
+                            />
+                            <Chip
+                                color={count('identical') ? 'success' : 'default'}
+                                label={`${count('identical')} match original`}
+                            />
+                            <Chip
+                                color={count('not-compared') ? 'warning' : 'default'}
+                                label={`${count('not-compared')} not compared`}
+                            />
                             <Chip label={`${count('converted-only')} converted only`} />
                             <Chip
                                 color={unpairedOriginals.length ? 'warning' : 'default'}
@@ -413,36 +658,65 @@ const CompositionComparePage: React.FC = () => {
                             />
                         </Box>
 
-                        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                            <Typography variant="h6">1. Does each converted resource match its original?</Typography>
+                        <Box
+                            sx={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                            }}
+                        >
+                            <Typography variant="h6">
+                                1. Does each converted resource match its original?
+                            </Typography>
                             <FormControlLabel
-                                control={<Switch checked={showExpected} onChange={(event) => setShowExpected(event.target.checked)} />}
+                                control={
+                                    <Switch
+                                        checked={showExpected}
+                                        onChange={(event) => setShowExpected(event.target.checked)}
+                                    />
+                                }
                                 label="Show expected differences (new id, source link)"
                             />
                         </Box>
-                        {verdicts.map(({ pair, verdict }, index) => (
+                        {verdicts.map(({ pair, verdict, sections, check }, index) => (
                             <Accordion
-                                key={`${pair.converted.resourceType}-${pair.converted.id ?? index}-${verdict.kind}`}
+                                key={`${pair.converted.resourceType}-${pair.converted.id ?? index}-${verdict.kind}-${suspectCount(check)}`}
                                 disableGutters
-                                defaultExpanded={verdict.kind === 'differs'}
+                                defaultExpanded={
+                                    verdict.kind === 'differs' || suspectCount(check) > 0
+                                }
                             >
                                 <AccordionSummary>
                                     <Typography sx={{ mr: 2 }}>
                                         {pair.converted.resourceType}/{pair.converted.id}
                                     </Typography>
                                     {verdictChip(verdict)}
+                                    {suspectCount(check) > 0 && (
+                                        <Chip
+                                            size="small"
+                                            color="error"
+                                            sx={{ ml: 1 }}
+                                            label={`${suspectCount(check)} converter suspect(s)`}
+                                        />
+                                    )}
                                     <Box sx={{ ml: 2 }}>
                                         <OriginalChips originals={pair.originals} usage={usage} />
                                     </Box>
                                 </AccordionSummary>
                                 <AccordionDetails>
-                                    <PairDetails pair={pair} verdict={verdict} composition={composition as FhirResource} />
+                                    <PairDetails
+                                        pair={pair}
+                                        verdict={verdict}
+                                        sections={sections}
+                                        check={check}
+                                    />
                                 </AccordionDetails>
                             </Accordion>
                         ))}
                         {unpairedOriginals.length > 0 && (
                             <Alert severity="warning" sx={{ mt: 2 }}>
-                                These Composition entries produced no converted resource (the mapper may have dropped them):
+                                These Composition entries produced no converted resource (the mapper
+                                may have dropped them):
                                 <Box sx={{ mt: 1 }}>
                                     <OriginalChips originals={unpairedOriginals} usage={usage} />
                                 </Box>

@@ -1,0 +1,202 @@
+import { describe, expect, it } from 'vitest';
+import { crossCheck, extractRows, resourceLeaves } from './compositionCrossCheck';
+import { SOURCE_RESOURCE_EXTENSION_URL } from './compositionCompare';
+
+// All fixtures are synthetic.
+const row = (title: string, div: string) => ({ title, text: { status: 'generated', div } });
+
+describe('extractRows', () => {
+    it('returns leaf rows in document order, walking nested groups and stripping markup', () => {
+        const sections = [
+            {
+                title: 'Conditions',
+                section: [
+                    row(
+                        'Name',
+                        '<div xmlns="http://www.w3.org/1999/xhtml">Synthetic <b>asthma</b></div>'
+                    ),
+                ],
+            },
+            { title: 'More', section: [{ title: 'Group', section: [row('Onset', '2020-03-01')] }] },
+        ];
+        expect(extractRows(sections)).toEqual([
+            { title: 'Name', value: 'Synthetic asthma' },
+            { title: 'Onset', value: '2020-03-01' },
+        ]);
+    });
+
+    it('skips rows with no text and sections with no rows', () => {
+        expect(
+            extractRows([
+                { title: 'A', section: [{ title: 'Empty' }, row('Blank', '<div> </div>')] },
+                { title: 'B' },
+            ])
+        ).toEqual([]);
+    });
+});
+
+describe('resourceLeaves', () => {
+    it('lists primitive values with paths, minus plumbing, meta, text and expected differences', () => {
+        const leaves = resourceLeaves({
+            resourceType: 'Condition',
+            id: 'conv',
+            meta: { source: 'x' },
+            text: { div: 'narrative' },
+            subject: { reference: 'Patient/p1' },
+            code: {
+                coding: [{ system: 'http://example.test', code: '123', display: 'Asthma' }],
+                text: 'Asthma',
+            },
+            extension: [
+                {
+                    url: SOURCE_RESOURCE_EXTENSION_URL,
+                    valueReference: { reference: 'Condition/c1' },
+                },
+            ],
+            active: true,
+        });
+        expect(leaves).toEqual([
+            { path: 'code.coding[0].code', value: '123' },
+            { path: 'code.coding[0].display', value: 'Asthma' },
+            { path: 'code.text', value: 'Asthma' },
+            { path: 'active', value: 'true' },
+        ]);
+    });
+});
+
+describe('crossCheck', () => {
+    const rows = [
+        { title: 'Name', value: 'Synthetic asthma' },
+        { title: 'Onset', value: '2020-03-01' },
+        { title: 'Severity', value: 'Moderate' },
+    ];
+
+    it('flags a Composition row whose value is absent from the converted resource (converter)', () => {
+        const result = crossCheck({
+            rows,
+            converted: {
+                resourceType: 'Condition',
+                code: { text: 'Synthetic asthma' },
+                onsetDateTime: '2020-03-01',
+            },
+        });
+        expect(result.rowsMissingFromConverted).toEqual([{ title: 'Severity', value: 'Moderate' }]);
+    });
+
+    it('flags a converted value no Composition row says (converter invented or changed it)', () => {
+        const result = crossCheck({
+            rows,
+            converted: {
+                resourceType: 'Condition',
+                code: { text: 'Synthetic asthma' },
+                onsetDateTime: '2020-03-01',
+                note: [{ text: 'surprise' }],
+            },
+        });
+        expect(result.convertedNotInComposition).toEqual([
+            { path: 'note[0].text', value: 'surprise' },
+        ]);
+    });
+
+    it('flags an original value no Composition row says (upstream, not the converter)', () => {
+        const result = crossCheck({
+            rows,
+            converted: { resourceType: 'Condition', code: { text: 'Synthetic asthma' } },
+            originals: [
+                {
+                    resourceType: 'Condition',
+                    code: { text: 'Synthetic asthma' },
+                    abatementDateTime: '2024-05-05',
+                },
+            ],
+        });
+        expect(result.originalNotInComposition).toEqual([
+            { path: 'abatementDateTime', value: '2024-05-05' },
+        ]);
+    });
+
+    it.each([
+        ['case and whitespace', 'SYNTHETIC   Asthma', 'synthetic asthma'],
+        ['a date against a datetime', '2020-03-01T08:00:00Z', '2020-03-01'],
+        ['a row contained in a longer value', 'Synthetic asthma, chronic', 'Synthetic asthma'],
+    ])('treats %s as the same value', (_label, convertedValue, rowValue) => {
+        const result = crossCheck({
+            rows: [{ title: 'Name', value: rowValue }],
+            converted: { resourceType: 'Condition', code: { text: convertedValue } },
+        });
+        expect(result.rowsMissingFromConverted).toEqual([]);
+        expect(result.convertedNotInComposition).toEqual([]);
+    });
+
+    it('does not match inside a longer word', () => {
+        const result = crossCheck({
+            rows: [{ title: 'Name', value: 'Hypertension' }],
+            converted: { resourceType: 'Condition', code: { text: 'tens' } },
+        });
+        expect(result.rowsMissingFromConverted).toHaveLength(1);
+    });
+
+    it('does not treat different dates as the same value', () => {
+        const result = crossCheck({
+            rows: [{ title: 'Onset', value: '2020-03-01' }],
+            converted: { resourceType: 'Condition', onsetDateTime: '2020-03-02' },
+        });
+        expect(result.rowsMissingFromConverted).toHaveLength(1);
+        expect(result.convertedNotInComposition).toHaveLength(1);
+    });
+
+    it('does not flag a converted value an original also has, even when no row shows it', () => {
+        const result = crossCheck({
+            rows,
+            converted: {
+                resourceType: 'Condition',
+                code: { text: 'Synthetic asthma' },
+                status: 'completed',
+            },
+            originals: [
+                {
+                    resourceType: 'Condition',
+                    code: { text: 'Synthetic asthma' },
+                    status: 'completed',
+                },
+            ],
+        });
+        expect(result.convertedNotInComposition).toEqual([]);
+        expect(result.originalNotInComposition).toEqual([{ path: 'status', value: 'completed' }]);
+    });
+
+    it('uses every readable original of a merged section', () => {
+        const result = crossCheck({
+            rows: [{ title: 'Name', value: 'Synthetic asthma' }],
+            converted: {
+                resourceType: 'Condition',
+                code: { text: 'Synthetic asthma' },
+                note: [{ text: 'from second' }],
+            },
+            originals: [
+                { code: { text: 'Synthetic asthma' } },
+                { note: [{ text: 'from second' }] },
+            ],
+        });
+        expect(result.convertedNotInComposition).toEqual([]);
+    });
+
+    it('compares nothing when the Composition has no rows for the resource', () => {
+        expect(
+            crossCheck({
+                rows: [],
+                converted: { code: { text: 'x' } },
+                originals: [{ code: { text: 'y' } }],
+            })
+        ).toEqual({
+            rowCount: 0,
+            rowsMissingFromConverted: [],
+            convertedNotInComposition: [],
+            originalNotInComposition: [],
+        });
+    });
+
+    it('reports nothing for the original when none is given', () => {
+        expect(crossCheck({ rows, converted: {} }).originalNotInComposition).toEqual([]);
+    });
+});

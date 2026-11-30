@@ -126,7 +126,15 @@ const CompositionSummaryPage: React.FC = () => {
                     </>
                 )}
                 {!isLoading && !errorMessage && resource && (
-                    <CompositionSummary resource={resource} rawJsonHref={appendFormatJson(relativeUrl)} />
+                    <CompositionSummary
+                        resource={resource}
+                        rawJsonHref={appendFormatJson(relativeUrl)}
+                        compareHref={
+                            import.meta.env.DEV && id
+                                ? `/composition-compare/4_0_0/Composition/${encodeURIComponent(id)}`
+                                : undefined
+                        }
+                    />
                 )}
             </Box>
             <Footer />

@@ -32,13 +32,13 @@ export const ORIGINAL_STATUS_LABEL: Record<OriginalStatus, string> = {
     'not-loaded': 'not loaded (over the page limit)',
 };
 
-/** Where the compare page for a Composition lives. The one place the path is built. */
-export const compositionComparePath = (id: string): string =>
-    `/composition-compare/4_0_0/Composition/${encodeURIComponent(id)}`;
-
 export type ConvertedPair = {
     converted: FhirResource;
     originals: OriginalFetchResult[];
+    // Source references the converted resource lists that no original was fetched for (refused, over the
+    // page limit, a pinned version, another server). A pair with any of these cannot be compared: diffing
+    // a merged resource against only some of its sources would give a spurious result either way.
+    unmatchedReferences?: string[];
 };
 
 export type DiffEntry = {
@@ -48,26 +48,50 @@ export type DiffEntry = {
     original?: unknown;
 };
 
-// Only a plain `Type/id` is ever requested. References come from server data and are put into request
-// URLs, so anything that could change the path or the operation is refused rather than escaped: no
-// `..`, `?`, `$`, `%` or further `/` (which would reach `$everything`, `$export`, search parameters or
-// other paths), and bounded lengths.
+// Resource types a summary Composition's sections reference, i.e. what the converter rebuilds from (plus the
+// medication and financial types its rows link to). Anything else, for example Binary or Media, is not fetched:
+// a reference to a large attachment would otherwise be downloaded whole, up to 200 times. A type missing here
+// shows up in the "not fetched" notice with its reference, so extending this list is a one-line change.
+const FETCHABLE_TYPES: ReadonlySet<string> = new Set([
+    'AllergyIntolerance',
+    'CarePlan',
+    'Condition',
+    'Coverage',
+    'DiagnosticReport',
+    'DocumentReference',
+    'Encounter',
+    'ExplanationOfBenefit',
+    'Immunization',
+    'MedicationDispense',
+    'MedicationRequest',
+    'MedicationStatement',
+    'Observation',
+    'Procedure',
+]);
+
+// Only a plain `Type/id` of a supported type is ever requested, exactly as written. References come from
+// server data and are put into request URLs, so anything that could change the path, the operation, the
+// server or the version is refused rather than escaped or rewritten: no `..`, `?`, `$`, `%`, further `/`
+// (which would reach `$everything`, `$export`, search parameters or other paths), no absolute URL (another
+// server) and no `/_history/n` (a pinned version would be read as the latest).
 // Bounds: a FHIR id is at most 64 characters; a resource type name is far shorter than 64.
-const FETCHABLE_REFERENCE = /^[A-Z][A-Za-z]{1,63}\/[A-Za-z0-9\-.]{1,64}$/;
-const isFetchableReference = (reference: string): boolean =>
-    FETCHABLE_REFERENCE.test(reference) && !reference.endsWith('/.') && !reference.endsWith('/..');
+const FETCHABLE_REFERENCE = /^([A-Z][A-Za-z]{1,63})\/[A-Za-z0-9\-.]{1,64}$/;
+const isFetchableReference = (reference: string): boolean => {
+    const match = FETCHABLE_REFERENCE.exec(reference);
+    return match !== null && FETCHABLE_TYPES.has(match[1]) && !reference.endsWith('/.') && !reference.endsWith('/..');
+};
 
 export type SectionReferences = {
     // Fetchable `Type/id` references, de-duplicated in first-seen order.
     references: string[];
-    // Distinct references that were not fetchable (not a plain Type/id); contained (#id) references are
-    // not counted because they cannot be fetched by design.
-    skipped: number;
+    // Distinct references that were not fetchable, as written. Contained (#id) references are not listed
+    // because they cannot be fetched by design.
+    skipped: string[];
 };
 
-// References from section[].entry[] (including nested sections). Absolute URLs and `/_history/n`
-// forms are normalized to `Type/id` first, the same way pairing normalizes them, so an original is not
-// silently left unfetched while its converted resource is matched to it.
+// References from section[].entry[] (including nested sections), exactly as written. A reference that is not
+// already a plain supported `Type/id` is skipped, never normalized: normalizing an absolute URL or a
+// `/_history/n` reference would silently fetch a different resource (this server's latest) than the one named.
 export function collectSectionReferences(composition: FhirResource): SectionReferences {
     const seen = new Set<string>();
     const skipped = new Set<string>();
@@ -81,9 +105,8 @@ export function collectSectionReferences(composition: FhirResource): SectionRefe
                 if (typeof reference !== 'string' || reference.startsWith('#')) {
                     continue;
                 }
-                const normalized = normalizeReference(reference);
-                if (isFetchableReference(normalized)) {
-                    seen.add(normalized);
+                if (isFetchableReference(reference)) {
+                    seen.add(reference);
                 } else {
                     skipped.add(reference);
                 }
@@ -92,7 +115,7 @@ export function collectSectionReferences(composition: FhirResource): SectionRefe
         }
     };
     walk(composition?.section);
-    return { references: [...seen], skipped: skipped.size };
+    return { references: [...seen], skipped: [...skipped] };
 }
 
 const OUTCOME_CODES_UNREADABLE = new Set(['forbidden', 'security', 'login', 'suppressed']);
@@ -170,21 +193,30 @@ export function pairConvertedWithOriginals(
     const byReference = new Map(originals.map((original) => [normalizeReference(original.reference), original]));
     const used = new Set<string>();
 
-    const pairs = converted.map((resource) => {
+    const pairs = converted.map((resource): ConvertedPair => {
         let matched: OriginalFetchResult[];
+        let unmatchedReferences: string[] = [];
         if (resource?.resourceType === 'MedicationStatement' && resource?.id) {
             matched = originals.filter((original) => idOf(original.reference) === resource.id);
         } else {
-            let references = getSourceReferences(resource);
-            if (references.length === 0 && resource?.resourceType && resource?.id) {
-                references = [`${resource.resourceType}/${resource.id}`];
+            const sources = [...new Set(getSourceReferences(resource))];
+            // With no explicit source reference, fall back to the same Type/id (resources that reuse the id).
+            const references =
+                sources.length === 0 && resource?.resourceType && resource?.id
+                    ? [`${resource.resourceType}/${resource.id}`]
+                    : sources;
+            matched = [];
+            for (const reference of references) {
+                const original = byReference.get(reference);
+                if (original) {
+                    matched.push(original);
+                } else if (sources.length > 0) {
+                    unmatchedReferences.push(reference);
+                }
             }
-            matched = references
-                .map((reference) => byReference.get(reference))
-                .filter((original): original is OriginalFetchResult => original !== undefined);
         }
         matched.forEach((original) => used.add(original.reference));
-        return { converted: resource, originals: matched };
+        return { converted: resource, originals: matched, unmatchedReferences };
     });
 
     return { pairs, unpairedOriginals: originals.filter((original) => !used.has(original.reference)) };
@@ -198,7 +230,10 @@ export function classifyOriginalUsage(pairs: ConvertedPair[], originals: Origina
     const usage = new Map<string, OriginalUsage>(originals.map((original) => [original.reference, 'not-used']));
     for (const pair of pairs) {
         for (const original of pair.originals) {
-            const merged = pair.originals.length > 1 || usage.get(original.reference) === 'merged';
+            const merged =
+                pair.originals.length > 1 ||
+                (pair.unmatchedReferences?.length ?? 0) > 0 ||
+                usage.get(original.reference) === 'merged';
             usage.set(original.reference, merged ? 'merged' : 'used');
         }
     }
@@ -282,10 +317,13 @@ export function findSectionsForReferences(composition: FhirResource, references:
     return found;
 }
 
-// Differences that exist by construction, not because the mapper is wrong: the converted resource gets
-// a new id, and carries the link back to its source (extension, or Observation.derivedFrom). Dropping
-// them leaves only differences worth reading. The original's id is dropped for the same reason.
-export function stripExpectedDifferences(resource: FhirResource): FhirResource {
+// Differences that exist by construction, not because the mapper is wrong: the converted resource gets a new
+// id and carries the link back to its source, either the source-link extension or, on an Observation, a
+// `derivedFrom` entry per source. Dropping them leaves only differences worth reading.
+// `sourceReferences` are the references the converter wrote as source links (pass them for the converted side
+// only): just those `derivedFrom` entries are dropped, so an original's real `derivedFrom` links, and any
+// other entry the converter wrote, still take part in the comparison.
+export function stripExpectedDifferences(resource: FhirResource, sourceReferences: readonly string[] = []): FhirResource {
     const rest: FhirResource = { ...resource };
     delete rest.id;
     if (Array.isArray(rest.extension)) {
@@ -294,8 +332,14 @@ export function stripExpectedDifferences(resource: FhirResource): FhirResource {
             delete rest.extension;
         }
     }
-    if (rest.resourceType === 'Observation') {
-        delete rest.derivedFrom;
+    if (rest.resourceType === 'Observation' && Array.isArray(rest.derivedFrom) && sourceReferences.length > 0) {
+        const links = new Set(sourceReferences.map(normalizeReference));
+        rest.derivedFrom = rest.derivedFrom.filter(
+            (item: FhirResource) => typeof item?.reference !== 'string' || !links.has(normalizeReference(item.reference))
+        );
+        if (rest.derivedFrom.length === 0) {
+            delete rest.derivedFrom;
+        }
     }
     return rest;
 }
@@ -320,8 +364,15 @@ export function comparePair(
     usage: Map<string, OriginalUsage>,
     { ignoreExpected = true }: { ignoreExpected?: boolean } = {}
 ): PairVerdict {
-    if (pair.originals.length === 0) {
+    const unmatched = pair.unmatchedReferences ?? [];
+    if (pair.originals.length === 0 && unmatched.length === 0) {
         return { kind: 'converted-only' };
+    }
+    if (unmatched.length > 0) {
+        return {
+            kind: 'not-compared',
+            reason: `${unmatched.length} source reference(s) were not fetched (unsupported type or form, or over the page limit)`,
+        };
     }
     const [only] = pair.originals;
     if (pair.originals.length > 1 || usage.get(only.reference) === 'merged') {
@@ -331,9 +382,33 @@ export function comparePair(
         const label = only.status === 'ok' ? ORIGINAL_STATUS_LABEL.failed : ORIGINAL_STATUS_LABEL[only.status];
         return { kind: 'not-compared', reason: only.httpStatus ? `${label} (HTTP ${only.httpStatus})` : label };
     }
-    const prepare = ignoreExpected ? stripExpectedDifferences : (resource: FhirResource) => resource;
-    const diff = diffResources(prepare(pair.converted), prepare(only.resource));
+    // Only the converted side loses its source links; the original is compared as the server returned it
+    // (less its id), so a real `derivedFrom` the converter dropped still shows as a difference.
+    const sourceLinks = pair.originals.map((original) => original.reference);
+    const diff = ignoreExpected
+        ? diffResources(stripExpectedDifferences(pair.converted, sourceLinks), stripExpectedDifferences(only.resource))
+        : diffResources(pair.converted, only.resource);
     return diff.length === 0 ? { kind: 'identical' } : { kind: 'differs', diff };
+}
+
+// A request signal that aborts when `parent` aborts or after `ms`, whichever is first. Call `dispose` when the
+// request settles so the timer and the listener do not outlive it. A timeout reaches `fetch` as a
+// 'TimeoutError', which the API layer reports as a failed request rather than rethrowing.
+export function withTimeout(parent: AbortSignal, ms: number): { signal: AbortSignal; dispose: () => void } {
+    const controller = new AbortController();
+    const onParentAbort = (): void => controller.abort(parent.reason);
+    if (parent.aborted) {
+        controller.abort(parent.reason);
+    } else {
+        parent.addEventListener('abort', onParentAbort, { once: true });
+    }
+    const timer = setTimeout(() => controller.abort(new DOMException('Timed out', 'TimeoutError')), ms);
+    const dispose = (): void => {
+        clearTimeout(timer);
+        parent.removeEventListener('abort', onParentAbort);
+    };
+    controller.signal.addEventListener('abort', dispose, { once: true });
+    return { signal: controller.signal, dispose };
 }
 
 // Runs `worker` over `items` with at most `limit` in flight; results keep input order. A worker

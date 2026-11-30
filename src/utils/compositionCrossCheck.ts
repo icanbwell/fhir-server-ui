@@ -165,9 +165,14 @@ export function crossCheck({
         rowCount: rows.length,
         rowsMissingFromConverted: notInTypedFields.filter((row) => !inNarrative(row)),
         rowsKeptInNarrative: notInTypedFields.filter(inNarrative),
-        convertedNotInComposition: convertedLeaves.filter(
-            (leaf) => !appearsIn(leaf.value, rowValues) && !appearsIn(leaf.value, originalValues)
-        ),
+        // Without a readable original there is nothing to tell a value the converter invented from one the
+        // Composition simply does not display, so none is blamed on the converter.
+        convertedNotInComposition:
+            originals.length === 0
+                ? []
+                : convertedLeaves.filter(
+                      (leaf) => !appearsIn(leaf.value, rowValues) && !appearsIn(leaf.value, originalValues)
+                  ),
         originalNotInComposition: originalLeaves.filter(
             (leaf) => !appearsIn(leaf.value, rowValues)
         ),

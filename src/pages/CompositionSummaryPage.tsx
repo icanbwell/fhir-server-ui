@@ -11,7 +11,7 @@ import LastRequestContext from '../context/LastRequestContext';
 import BaseApi from '../api/baseApi';
 import { TComposition } from '../types/resources/Composition';
 import { appendFormatJson } from '../utils/url.utils';
-import { compositionComparePath } from '../utils/compositionCompare';
+import { compositionComparePath } from '../utils/compositionComparePath';
 import { useStreamProgress } from '../hooks/useStreamProgress';
 import StreamProgressIndicator from '../components/StreamProgressIndicator';
 

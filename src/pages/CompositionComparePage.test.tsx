@@ -253,7 +253,31 @@ describe('CompositionComparePage', () => {
 
         unmount();
 
-        expect(signals.every((signal) => signal.aborted)).toBe(true);
+        // The Composition request had already finished, so it has detached from the page's signal; every
+        // original read still in flight is aborted.
+        const inFlight = signals.slice(1);
+        expect(inFlight.length).toBeGreaterThan(0);
+        expect(inFlight.every((signal) => signal.aborted)).toBe(true);
+    });
+
+    it('gives each request a signal that also aborts on its own timeout', async () => {
+        const reasons: unknown[] = [];
+        getDataMock.mockImplementation(({ urlString, signal }: { urlString: string; signal: AbortSignal }) => {
+            if (urlString !== '/4_0_0/Composition/comp1') {
+                signal.addEventListener('abort', () => reasons.push(signal.reason));
+            }
+            return urlString === '/4_0_0/Composition/comp1'
+                ? Promise.resolve({ status: 200, json: composition, incomplete: false })
+                : new Promise(() => {});
+        });
+
+        const { unmount } = renderPage();
+        await waitFor(() => expect(getDataMock).toHaveBeenCalledTimes(2));
+        unmount();
+
+        // Leaving the page aborts with the page's reason (an AbortError), not a timeout.
+        expect(reasons).toHaveLength(1);
+        expect((reasons[0] as DOMException).name).toBe('AbortError');
     });
 
     it('issues no further request after the page is left, so the request log is not overwritten', async () => {
@@ -418,6 +442,127 @@ describe('CompositionComparePage', () => {
             const bad = await screen.findByText('Condition/bad');
             const clean = await screen.findByText('Condition/clean');
             expect(bad.compareDocumentPosition(clean) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        });
+
+        it('names the references it did not fetch, not only how many', async () => {
+            getDataMock.mockImplementation(({ urlString }: { urlString: string }) =>
+                Promise.resolve(
+                    urlString === '/4_0_0/Composition/comp1'
+                        ? compositionResponse({
+                              ...composition,
+                              section: [
+                                  {
+                                      title: 'Mixed',
+                                      entry: [
+                                          { reference: 'Condition/c1' },
+                                          { reference: 'Binary/big-attachment' },
+                                          { reference: 'Condition/c1/_history/2' },
+                                      ],
+                                  },
+                              ],
+                          })
+                        : compositionResponse({ resourceType: 'Condition', id: 'c1' })
+                )
+            );
+
+            renderPage();
+
+            await waitFor(() => expect(screen.getByText(/2 section reference\(s\) were not fetched/)).toBeInTheDocument());
+            expect(screen.getByText(/Binary\/big-attachment, Condition\/c1\/_history\/2/)).toBeInTheDocument();
+            // Nothing outside plain, supported Type/id is requested.
+            expect(getDataMock.mock.calls.map(([params]) => params.urlString)).toEqual([
+                '/4_0_0/Composition/comp1',
+                '/4_0_0/Condition/c1',
+            ]);
+        });
+
+        it('does not compare a merged resource when one of its sources was not fetched', async () => {
+            getDataMock.mockImplementation(({ urlString }: { urlString: string }) =>
+                Promise.resolve(
+                    urlString === '/4_0_0/Composition/comp1'
+                        ? compositionResponse({
+                              ...composition,
+                              section: [{ title: 'Merged', entry: [{ reference: 'Condition/c1' }, { reference: 'Binary/b1' }] }],
+                          })
+                        : compositionResponse({ resourceType: 'Condition', id: 'c1', code: { text: 'something else' } })
+                )
+            );
+            mapCompositionMock.mockReturnValue({
+                resources: [
+                    {
+                        resourceType: 'Condition',
+                        id: 'merged',
+                        code: { text: 'converted' },
+                        extension: [
+                            { url: SOURCE_URL, valueReference: { reference: 'Condition/c1' } },
+                            { url: SOURCE_URL, valueReference: { reference: 'Binary/b1' } },
+                        ],
+                    },
+                ],
+                report: emptyReport,
+            });
+
+            renderPage();
+
+            await waitFor(() => expect(screen.getAllByText(/1 source reference\(s\) were not fetched/).length).toBeGreaterThan(0));
+            expect(screen.queryByText(/difference\(s\)/)).not.toBeInTheDocument();
+        });
+
+        it('says so when the converter produced no resources, and why', async () => {
+            respond({ status: 200, json: { resourceType: 'Condition', id: 'c1' } });
+            mapCompositionMock.mockReturnValue({
+                resources: [],
+                report: { ...emptyReport, skippedCompositionTypes: ['no-such-summary-type'] },
+            });
+
+            renderPage();
+
+            await waitFor(() => expect(screen.getByText(/The converter produced no resources/)).toBeInTheDocument());
+            expect(screen.getByText(/skipped Composition type\(s\): no-such-summary-type/)).toBeInTheDocument();
+        });
+
+        it('shows its own error instead of crashing when the data cannot be analysed', async () => {
+            respond({ status: 200, json: { resourceType: 'Condition', id: 'c1' } });
+            mapCompositionMock.mockReturnValue({
+                resources: [
+                    {
+                        get resourceType(): string {
+                            throw new RangeError('malformed resource with patient-detail');
+                        },
+                    },
+                ],
+                report: emptyReport,
+            });
+
+            renderPage();
+
+            await waitFor(() => expect(screen.getByText(/Could not analyse this Composition \(RangeError\)/)).toBeInTheDocument());
+            expect(screen.queryByText(/patient-detail/)).not.toBeInTheDocument();
+        });
+
+        it('never has more than 5 original reads in flight', async () => {
+            const entries = Array.from({ length: 30 }, (_, index) => ({ reference: `Condition/c${index}` }));
+            let inFlight = 0;
+            let peak = 0;
+            getDataMock.mockImplementation(({ urlString }: { urlString: string }) => {
+                if (urlString === '/4_0_0/Composition/comp1') {
+                    return Promise.resolve(compositionResponse({ ...composition, section: [{ title: 'Many', entry: entries }] }));
+                }
+                inFlight++;
+                peak = Math.max(peak, inFlight);
+                return new Promise((resolve) =>
+                    setTimeout(() => {
+                        inFlight--;
+                        resolve(compositionResponse({ resourceType: 'Condition', id: 'x' }));
+                    }, 5)
+                );
+            });
+
+            renderPage();
+
+            await waitFor(() => expect(getDataMock).toHaveBeenCalledTimes(31), { timeout: 3000 });
+            expect(peak).toBeLessThanOrEqual(5);
+            expect(peak).toBeGreaterThan(1);
         });
     });
 });

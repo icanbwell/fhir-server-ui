@@ -8,7 +8,6 @@ import {
     comparePair,
     findSectionsForReferences,
     stripExpectedDifferences,
-    compositionComparePath,
     ConvertedPair,
     OriginalUsage,
     mapWithConcurrency,
@@ -16,6 +15,7 @@ import {
     pairConvertedWithOriginals,
     SOURCE_RESOURCE_EXTENSION_URL,
     OriginalFetchResult,
+    withTimeout,
 } from './compositionCompare';
 
 // All fixtures are synthetic.
@@ -32,15 +32,17 @@ describe('collectSectionReferences', () => {
         };
         expect(collectSectionReferences(composition)).toEqual({
             references: ['Condition/c1', 'Observation/o1', 'Procedure/p1'],
-            skipped: 0,
+            skipped: [],
         });
     });
 
+    // A reference is fetched exactly as written or not at all: rewriting an absolute URL or a pinned version
+    // into Type/id would read this server's latest copy of a different resource than the one named.
     it.each([
-        ['an absolute URL', 'https://example.test/4_0_0/Condition/c1'],
-        ['a versioned reference', 'Condition/c1/_history/2'],
-    ])('normalizes %s to Type/id so it is fetched', (_label, reference) => {
-        expect(collect(reference)).toEqual({ references: ['Condition/c1'], skipped: 0 });
+        ['an absolute URL (another server)', 'https://other.example.test/4_0_0/Condition/c1'],
+        ['a pinned version', 'Condition/c1/_history/2'],
+    ])('skips %s instead of rewriting it', (_label, reference) => {
+        expect(collect(reference)).toEqual({ references: [], skipped: [reference] });
     });
 
     // References come from server data and become request URLs: none of these may reach a request.
@@ -56,20 +58,49 @@ describe('collectSectionReferences', () => {
         ['a lowercase type', 'condition/c1'],
         ['no type segment', 'c1'],
         ['an over-long id', `Condition/${'a'.repeat(65)}`],
-    ])('refuses %s and counts it as skipped', (_label, reference) => {
-        expect(collect(reference)).toEqual({ references: [], skipped: 1 });
+        ['a backslash', 'Condition\\c1'],
+        ['a protocol-relative host', '//host.example.test/Condition/c1'],
+        ['a trailing newline', 'Condition/c1\n'],
+        ['a fragment', 'Condition/c1#frag'],
+    ])('refuses %s and lists it as skipped', (_label, reference) => {
+        expect(collect(reference)).toEqual({ references: [], skipped: [reference] });
     });
 
-    it('does not count contained references as skipped', () => {
-        expect(collect('#c1')).toEqual({ references: [], skipped: 0 });
+    // A large attachment would be downloaded whole, up to the page limit, so only the resource types a
+    // summary Composition references are ever read.
+    it.each(['Binary/b1', 'Media/m1', 'Patient/p1', 'Bundle/b1', 'AuditEvent/a1'])('does not fetch an unsupported type: %s', (reference) => {
+        expect(collect(reference)).toEqual({ references: [], skipped: [reference] });
     });
 
-    it('counts each distinct skipped reference once', () => {
-        expect(collect('Patient/$everything', 'Patient/$everything', 'Group/$export')).toEqual({ references: [], skipped: 2 });
+    it.each([
+        'AllergyIntolerance/a',
+        'CarePlan/a',
+        'Condition/a',
+        'DiagnosticReport/a',
+        'DocumentReference/a',
+        'Encounter/a',
+        'Immunization/a',
+        'MedicationRequest/a',
+        'MedicationStatement/a',
+        'Observation/a',
+        'Procedure/a',
+    ])('fetches the supported type in %s', (reference) => {
+        expect(collect(reference)).toEqual({ references: [reference], skipped: [] });
+    });
+
+    it('does not list contained references as skipped', () => {
+        expect(collect('#c1')).toEqual({ references: [], skipped: [] });
+    });
+
+    it('lists each distinct skipped reference once', () => {
+        expect(collect('Patient/$everything', 'Patient/$everything', 'Group/$export').skipped).toEqual([
+            'Patient/$everything',
+            'Group/$export',
+        ]);
     });
 
     it('returns nothing when the Composition has no sections', () => {
-        expect(collectSectionReferences({})).toEqual({ references: [], skipped: 0 });
+        expect(collectSectionReferences({})).toEqual({ references: [], skipped: [] });
     });
 });
 
@@ -306,27 +337,48 @@ describe('mapWithConcurrency', () => {
 });
 
 describe('stripExpectedDifferences', () => {
-    it('drops id, the source-link extension and Observation.derivedFrom, keeping other extensions', () => {
+    const link = { url: SOURCE_RESOURCE_EXTENSION_URL, valueReference: { reference: 'Observation/o1' } };
+
+    it('drops id and the source-link extension, keeping other extensions', () => {
         const other = { url: 'https://example.test/other', valueString: 'x' };
-        const stripped = stripExpectedDifferences({
-            resourceType: 'Observation',
-            id: 'conv',
-            derivedFrom: [{ reference: 'Observation/o1' }],
-            extension: [{ url: SOURCE_RESOURCE_EXTENSION_URL, valueReference: { reference: 'Observation/o1' } }, other],
-        });
-        expect(stripped).toEqual({ resourceType: 'Observation', extension: [other] });
+        const stripped = stripExpectedDifferences({ resourceType: 'Condition', id: 'conv', extension: [link, other] });
+        expect(stripped).toEqual({ resourceType: 'Condition', extension: [other] });
     });
 
     it('removes an extension array that held only the source link', () => {
-        const stripped = stripExpectedDifferences({
-            resourceType: 'Condition',
-            extension: [{ url: SOURCE_RESOURCE_EXTENSION_URL, valueReference: { reference: 'Condition/c1' } }],
-        });
-        expect(stripped).toEqual({ resourceType: 'Condition' });
+        expect(stripExpectedDifferences({ resourceType: 'Condition', extension: [link] })).toEqual({ resourceType: 'Condition' });
+    });
+
+    it('drops only the Observation.derivedFrom entries that are the given source links', () => {
+        const stripped = stripExpectedDifferences(
+            { resourceType: 'Observation', derivedFrom: [{ reference: 'Observation/o1' }, { reference: 'Observation/real-parent' }] },
+            ['Observation/o1']
+        );
+        expect(stripped.derivedFrom).toEqual([{ reference: 'Observation/real-parent' }]);
+    });
+
+    it('removes derivedFrom when every entry was a source link', () => {
+        const stripped = stripExpectedDifferences({ resourceType: 'Observation', derivedFrom: [{ reference: 'Observation/o1' }] }, [
+            'Observation/o1',
+        ]);
+        expect(stripped).toEqual({ resourceType: 'Observation' });
+    });
+
+    it('keeps every derivedFrom entry when no source links are given (the original side)', () => {
+        const original = { resourceType: 'Observation', derivedFrom: [{ reference: 'Observation/real-parent' }] };
+        expect(stripExpectedDifferences(original).derivedFrom).toEqual(original.derivedFrom);
+    });
+
+    it('matches source links written as absolute or versioned references', () => {
+        const stripped = stripExpectedDifferences(
+            { resourceType: 'Observation', derivedFrom: [{ reference: 'https://x.example.test/Observation/o1/_history/2' }] },
+            ['Observation/o1']
+        );
+        expect(stripped.derivedFrom).toBeUndefined();
     });
 
     it('keeps derivedFrom on non-Observation resources', () => {
-        const stripped = stripExpectedDifferences({ resourceType: 'MedicationStatement', derivedFrom: [{ reference: 'X/1' }] });
+        const stripped = stripExpectedDifferences({ resourceType: 'MedicationStatement', derivedFrom: [{ reference: 'X/1' }] }, ['X/1']);
         expect(stripped.derivedFrom).toEqual([{ reference: 'X/1' }]);
     });
 });
@@ -419,16 +471,6 @@ describe('diffResources boundaries', () => {
     });
 });
 
-describe('compositionComparePath', () => {
-    it.each([
-        ['abc-123', '/composition-compare/4_0_0/Composition/abc-123'],
-        ['a/b', '/composition-compare/4_0_0/Composition/a%2Fb'],
-        ['a b?', '/composition-compare/4_0_0/Composition/a%20b%3F'],
-    ])('builds the path for %s', (id, expected) => {
-        expect(compositionComparePath(id)).toBe(expected);
-    });
-});
-
 describe('comparePair failure detail', () => {
     it('names the HTTP status of a failed original, and nothing else about it', () => {
         const pair: ConvertedPair = {
@@ -464,5 +506,129 @@ describe('mapWithConcurrency abort', () => {
     it('runs everything when the signal never aborts', async () => {
         const results = await mapWithConcurrency([1, 2, 3], 2, async (n) => n, new AbortController().signal);
         expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled']);
+    });
+});
+
+describe('an Observation whose original has real derivedFrom links', () => {
+    // Regression: derivedFrom used to be dropped from both sides, so a converter that lost these links still
+    // read as "matches original".
+    const original: OriginalFetchResult = {
+        reference: 'Observation/o1',
+        status: 'ok',
+        resource: { resourceType: 'Observation', id: 'o1', status: 'final', derivedFrom: [{ reference: 'Observation/parent' }] },
+    };
+    const usage = new Map<string, OriginalUsage>([['Observation/o1', 'used']]);
+
+    it('reports a dropped derivedFrom link as a difference', () => {
+        const pair: ConvertedPair = {
+            converted: { resourceType: 'Observation', id: 'conv', status: 'final', derivedFrom: [{ reference: 'Observation/o1' }] },
+            originals: [original],
+        };
+        const verdict = comparePair(pair, usage);
+        expect(verdict.kind).toBe('differs');
+        expect(verdict.kind === 'differs' && verdict.diff).toEqual([
+            { path: 'derivedFrom[0].reference', kind: 'removed', original: 'Observation/parent' },
+        ]);
+    });
+
+    it('matches when the converter kept the original links and only added its own source link', () => {
+        const pair: ConvertedPair = {
+            converted: {
+                resourceType: 'Observation',
+                id: 'conv',
+                status: 'final',
+                derivedFrom: [{ reference: 'Observation/parent' }, { reference: 'Observation/o1' }],
+            },
+            originals: [original],
+        };
+        expect(comparePair(pair, usage)).toEqual({ kind: 'identical' });
+    });
+});
+
+describe('sources that were not fetched', () => {
+    const link = (reference: string) => ({ url: SOURCE_RESOURCE_EXTENSION_URL, valueReference: { reference } });
+    const fetched = (reference: string): OriginalFetchResult => ({
+        reference,
+        status: 'ok',
+        resource: { resourceType: 'Condition', code: { text: 'x' } },
+    });
+
+    it('records the source references no original was fetched for', () => {
+        const converted = [{ resourceType: 'Condition', id: 'x', extension: [link('Condition/c1'), link('Condition/c2')] }];
+        const { pairs } = pairConvertedWithOriginals(converted, [fetched('Condition/c1')]);
+        expect(pairs[0].originals.map((o) => o.reference)).toEqual(['Condition/c1']);
+        expect(pairs[0].unmatchedReferences).toEqual(['Condition/c2']);
+    });
+
+    // Regression: a merged resource with one source unfetched used to be diffed against its single fetched
+    // original, giving a spurious "differs" or a false "identical".
+    it('is not compared when only some of its sources were fetched', () => {
+        const converted = [{ resourceType: 'Condition', id: 'x', code: { text: 'x' }, extension: [link('Condition/c1'), link('Condition/c2')] }];
+        const { pairs } = pairConvertedWithOriginals(converted, [fetched('Condition/c1')]);
+        const usage = classifyOriginalUsage(pairs, [fetched('Condition/c1')]);
+
+        expect(comparePair(pairs[0], usage)).toEqual({
+            kind: 'not-compared',
+            reason: '1 source reference(s) were not fetched (unsupported type or form, or over the page limit)',
+        });
+        expect(usage.get('Condition/c1')).toBe('merged');
+    });
+
+    it('is not compared, instead of converted-only, when none of its sources were fetched', () => {
+        const converted = [{ resourceType: 'Condition', id: 'x', extension: [link('Binary/b1')] }];
+        const { pairs } = pairConvertedWithOriginals(converted, []);
+        expect(comparePair(pairs[0], new Map()).kind).toBe('not-compared');
+    });
+
+    it('stays converted-only when the resource names no source at all', () => {
+        const { pairs } = pairConvertedWithOriginals([{ resourceType: 'Condition', id: 'x' }], []);
+        expect(pairs[0].unmatchedReferences).toEqual([]);
+        expect(comparePair(pairs[0], new Map())).toEqual({ kind: 'converted-only' });
+    });
+
+    it('does not report a duplicated source reference twice', () => {
+        const converted = [{ resourceType: 'Condition', id: 'x', extension: [link('Condition/c9'), link('Condition/c9')] }];
+        expect(pairConvertedWithOriginals(converted, []).pairs[0].unmatchedReferences).toEqual(['Condition/c9']);
+    });
+});
+
+describe('withTimeout', () => {
+    it('aborts after the timeout with a TimeoutError', async () => {
+        const { signal, dispose } = withTimeout(new AbortController().signal, 15);
+        expect(signal.aborted).toBe(false);
+
+        await new Promise((resolve) => setTimeout(resolve, 40));
+
+        expect(signal.aborted).toBe(true);
+        expect((signal.reason as DOMException).name).toBe('TimeoutError');
+        dispose();
+    });
+
+    it('aborts when the parent aborts, with the parent reason', () => {
+        const parent = new AbortController();
+        const { signal, dispose } = withTimeout(parent.signal, 60_000);
+
+        parent.abort(new DOMException('left the page', 'AbortError'));
+
+        expect(signal.aborted).toBe(true);
+        expect((signal.reason as DOMException).name).toBe('AbortError');
+        dispose();
+    });
+
+    it('starts aborted when the parent is already aborted', () => {
+        const parent = new AbortController();
+        parent.abort();
+        const { signal, dispose } = withTimeout(parent.signal, 60_000);
+        expect(signal.aborted).toBe(true);
+        dispose();
+    });
+
+    it('does not abort after dispose, so a settled request leaves no live timer', async () => {
+        const { signal, dispose } = withTimeout(new AbortController().signal, 15);
+        dispose();
+
+        await new Promise((resolve) => setTimeout(resolve, 40));
+
+        expect(signal.aborted).toBe(false);
     });
 });

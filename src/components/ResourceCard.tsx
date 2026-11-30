@@ -10,7 +10,7 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import DescriptionIcon from '@mui/icons-material/Description';
 import EditIcon from '@mui/icons-material/Edit';
 import { IdentifierSystem } from '../utils/identifierSystem';
-import { compositionComparePath } from '../utils/compositionCompare';
+import { compositionComparePath } from '../utils/compositionComparePath';
 import { TEncounter } from '../types/resources/Encounter';
 
 type TResourceCardProps = {

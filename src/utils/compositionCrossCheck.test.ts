@@ -120,10 +120,24 @@ describe('crossCheck', () => {
                 onsetDateTime: '2020-03-01',
                 note: [{ text: 'surprise' }],
             },
+            originals: [{ resourceType: 'Condition', code: { text: 'Synthetic asthma' }, onsetDateTime: '2020-03-01' }],
         });
         expect(result.convertedNotInComposition).toEqual([
             { path: 'note[0].text', value: 'surprise' },
         ]);
+    });
+
+    // An unreadable, missing or not-loaded original leaves no corroboration, so nothing can be called invented:
+    // blaming the converter for every value it produced would contradict the page's own rule.
+    it('blames the converter for no invented value when there is no readable original', () => {
+        const result = crossCheck({
+            rows,
+            converted: { resourceType: 'Condition', code: { text: 'Synthetic asthma' }, note: [{ text: 'surprise' }] },
+            originals: [],
+        });
+        expect(result.convertedNotInComposition).toEqual([]);
+        // Dropped Composition rows are still reported: they need only the Composition and the converted resource.
+        expect(result.rowsMissingFromConverted.length).toBeGreaterThan(0);
     });
 
     it('flags an original value no Composition row says (upstream, not the converter)', () => {
@@ -168,6 +182,7 @@ describe('crossCheck', () => {
         const result = crossCheck({
             rows: [{ title: 'Onset', value: '2020-03-01' }],
             converted: { resourceType: 'Condition', onsetDateTime: '2020-03-02' },
+            originals: [{ resourceType: 'Condition', onsetDateTime: '2020-03-01' }],
         });
         expect(result.rowsMissingFromConverted).toHaveLength(1);
         expect(result.convertedNotInComposition).toHaveLength(1);

@@ -47,6 +47,7 @@ import {
     OriginalStatus,
     OriginalUsage,
     pairConvertedWithOriginals,
+    withTimeout,
 } from '../utils/compositionCompare';
 import { CrossCheck, crossCheck, extractRows } from '../utils/compositionCrossCheck';
 
@@ -56,6 +57,10 @@ const FETCH_CONCURRENCY = 5;
 // ones stay collapsed so the DOM stays small.
 const MAX_ORIGINALS = 200;
 const MAX_AUTO_EXPANDED = 20;
+// A request that has not answered by then is reported as failed instead of leaving the page on "Loading…".
+const REQUEST_TIMEOUT_MS = 30_000;
+// How many not-fetched references the notices list by name.
+const MAX_LISTED_REFERENCES = 10;
 
 const STATUS_COLOR: Record<OriginalStatus, 'success' | 'warning' | 'error' | 'default'> = {
     ok: 'success',
@@ -278,12 +283,19 @@ const Divergence = ({ check, hasOriginal }: { check: CrossCheck; hasOriginal: bo
                 hint="No typed field holds these, but the converted resource's narrative (text.div) does, so nothing is lost. The converter keeps rows it has no field for there."
                 items={check.rowsKeptInNarrative.map((row) => `${row.title}: ${row.value}`)}
             />
-            <DivergenceGroup
-                title="Converted has it, Composition does not say it"
-                owner="converter"
-                hint="The mapper added, defaulted or transformed a value."
-                items={check.convertedNotInComposition.map((leaf) => `${leaf.path}: ${leaf.value}`)}
-            />
+            {hasOriginal ? (
+                <DivergenceGroup
+                    title="Converted has it, Composition does not say it"
+                    owner="converter"
+                    hint="The mapper added, defaulted or transformed a value that no original has either."
+                    items={check.convertedNotInComposition.map((leaf) => `${leaf.path}: ${leaf.value}`)}
+                />
+            ) : (
+                <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 1.5 }}>
+                    Values the converter added are not checked here: that needs a readable original to tell an
+                    invented value from one the Composition simply does not display.
+                </Typography>
+            )}
             {hasOriginal && (
                 <DivergenceGroup
                     title="Original has it, Composition does not say it"
@@ -297,6 +309,14 @@ const Divergence = ({ check, hasOriginal }: { check: CrossCheck; hasOriginal: bo
         </Box>
     );
 };
+
+// A short, named list of references so a notice says which ones, not only how many.
+const ReferenceList = ({ references }: { references: string[] }) => (
+    <Typography variant="body2" sx={{ fontFamily: 'monospace', mt: 1, wordBreak: 'break-all' }}>
+        {references.slice(0, MAX_LISTED_REFERENCES).join(', ')}
+        {references.length > MAX_LISTED_REFERENCES ? ` … and ${references.length - MAX_LISTED_REFERENCES} more` : ''}
+    </Typography>
+);
 
 const Column = ({
     title,
@@ -458,7 +478,7 @@ const CompositionComparePage: React.FC = () => {
     const [composition, setComposition] = useState<TComposition | null>(null);
     const [originals, setOriginals] = useState<OriginalFetchResult[]>([]);
     const [showExpected, setShowExpected] = useState<boolean>(false);
-    const [skippedReferences, setSkippedReferences] = useState<number>(0);
+    const [skippedReferences, setSkippedReferences] = useState<string[]>([]);
 
     const { fhirUrl } = useContext(EnvironmentContext);
     const { setUserDetails } = useContext(UserContext);
@@ -483,12 +503,18 @@ const CompositionComparePage: React.FC = () => {
             setErrorMessage(null);
             setComposition(null);
             setOriginals([]);
-            setSkippedReferences(0);
+            setSkippedReferences([]);
             try {
-                const response = await baseApi.getData({
-                    urlString: `/4_0_0/Composition/${encodeURIComponent(id)}`,
-                    signal: controller.signal,
-                });
+                const compositionRequest = withTimeout(controller.signal, REQUEST_TIMEOUT_MS);
+                let response;
+                try {
+                    response = await baseApi.getData({
+                        urlString: `/4_0_0/Composition/${encodeURIComponent(id)}`,
+                        signal: compositionRequest.signal,
+                    });
+                } finally {
+                    compositionRequest.dispose();
+                }
                 if (cancelled) {
                     return;
                 }
@@ -510,10 +536,16 @@ const CompositionComparePage: React.FC = () => {
                         // Each segment is encoded even though collectSectionReferences already guarantees a
                         // plain Type/id: the URL must stay a single resource read.
                         const [type, resourceId] = reference.split('/');
-                        const original = await baseApi.getData({
-                            urlString: `/4_0_0/${encodeURIComponent(type)}/${encodeURIComponent(resourceId)}`,
-                            signal: controller.signal,
-                        });
+                        const request = withTimeout(controller.signal, REQUEST_TIMEOUT_MS);
+                        let original;
+                        try {
+                            original = await baseApi.getData({
+                                urlString: `/4_0_0/${encodeURIComponent(type)}/${encodeURIComponent(resourceId)}`,
+                                signal: request.signal,
+                            });
+                        } finally {
+                            request.dispose();
+                        }
                         const status = classifyOriginalFetch(original.status, original.json);
                         return {
                             reference,
@@ -574,19 +606,34 @@ const CompositionComparePage: React.FC = () => {
         }
     }, [composition]);
 
-    const { pairs, unpairedOriginals, usage } = useMemo(() => {
-        const paired = pairConvertedWithOriginals(mapping?.result?.resources ?? [], originals);
-        return {
-            ...paired,
-            // An original that was never requested is not evidence the mapper dropped it.
-            unpairedOriginals: paired.unpairedOriginals.filter((original) => original.status !== 'not-loaded'),
-            usage: classifyOriginalUsage(paired.pairs, originals),
-        };
+    // Pairing is part of the analysis, so a failure here is guarded like the verdicts below: it becomes the
+    // page's own error, never a crash to the router error screen. Error class only, since a message could
+    // echo values from the data being analysed.
+    const { pairs, unpairedOriginals, usage, pairingError } = useMemo(() => {
+        try {
+            const paired = pairConvertedWithOriginals(mapping?.result?.resources ?? [], originals);
+            return {
+                ...paired,
+                // An original that was never requested is not evidence the mapper dropped it.
+                unpairedOriginals: paired.unpairedOriginals.filter((original) => original.status !== 'not-loaded'),
+                usage: classifyOriginalUsage(paired.pairs, originals),
+                pairingError: null as string | null,
+            };
+        } catch (error) {
+            return {
+                pairs: [] as ConvertedPair[],
+                unpairedOriginals: [] as OriginalFetchResult[],
+                usage: new Map<string, OriginalUsage>(),
+                pairingError: error instanceof Error ? error.name : 'Error',
+            };
+        }
     }, [mapping, originals]);
 
-    const verdicts = useMemo(
-        () =>
-            pairs
+    // Malformed server JSON must not take the page down to the router error screen: any failure while
+    // analysing is caught and shown as its own error, and the raw Composition stays readable below.
+    const { verdicts, verdictError } = useMemo(() => {
+        try {
+            const analysed = pairs
                 .map((pair) => {
                     const sections = composition
                         ? findSectionsForReferences(composition as FhirResource, [
@@ -612,9 +659,14 @@ const CompositionComparePage: React.FC = () => {
                         Number(suspectCount(y.check) > 0 || y.verdict.kind === 'differs') -
                             Number(suspectCount(x.check) > 0 || x.verdict.kind === 'differs') ||
                         VERDICT_ORDER[x.verdict.kind] - VERDICT_ORDER[y.verdict.kind]
-                ),
-        [pairs, usage, showExpected, composition]
-    );
+                );
+            return { verdicts: analysed, verdictError: null as string | null };
+        } catch (error) {
+            // Error class only: a message could echo values from the data being analysed.
+            return { verdicts: [], verdictError: error instanceof Error ? error.name : 'Error' };
+        }
+    }, [pairs, usage, showExpected, composition]);
+    const analysisError = pairingError ?? verdictError;
     const count = (kind: PairVerdict['kind']) =>
         verdicts.filter(({ verdict }) => verdict.kind === kind).length;
 
@@ -642,12 +694,34 @@ const CompositionComparePage: React.FC = () => {
                         This Composition references {notLoadedCount + MAX_ORIGINALS} resources; only the first{' '}
                         {MAX_ORIGINALS} were loaded. The other {notLoadedCount} are shown as not loaded and are not
                         compared.
+                        <ReferenceList
+                            references={originals
+                                .filter((original) => original.status === 'not-loaded')
+                                .map((original) => original.reference)}
+                        />
                     </Alert>
                 )}
-                {skippedReferences > 0 && (
+                {skippedReferences.length > 0 && (
                     <Alert severity="info" sx={{ mb: 2 }}>
-                        {skippedReferences} section reference(s) were not fetched because they are not a plain
-                        Type/id reference. Their converted resources show as converted only.
+                        {skippedReferences.length} section reference(s) were not fetched because they are not a
+                        plain Type/id of a supported resource type (absolute URLs, pinned versions and other
+                        forms are never rewritten into a read). Their converted resources show as not compared.
+                        <ReferenceList references={skippedReferences} />
+                    </Alert>
+                )}
+                {analysisError && (
+                    <Alert severity="error" sx={{ mb: 2 }}>
+                        Could not analyse this Composition ({analysisError}). The raw Composition is still readable
+                        under &ldquo;The whole Composition&rdquo; below.
+                    </Alert>
+                )}
+                {!isLoading && mapping?.result && mapping.result.resources.length === 0 && (
+                    <Alert severity="warning" sx={{ mb: 2 }}>
+                        The converter produced no resources from this Composition.
+                        {mapping.result.report.skippedCompositionTypes.length > 0 &&
+                            ` It skipped Composition type(s): ${mapping.result.report.skippedCompositionTypes.join(', ')}.`}
+                        {mapping.result.report.unmappedResourceTypes.length > 0 &&
+                            ` It has no mapping for resource type(s): ${mapping.result.report.unmappedResourceTypes.join(', ')}.`}
                     </Alert>
                 )}
                 {mapping?.error && (

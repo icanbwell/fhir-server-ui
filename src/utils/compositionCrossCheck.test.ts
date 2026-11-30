@@ -56,7 +56,6 @@ describe('resourceLeaves', () => {
             active: true,
         });
         expect(leaves).toEqual([
-            { path: 'code.coding[0].code', value: '123' },
             { path: 'code.coding[0].display', value: 'Asthma' },
             { path: 'code.text', value: 'Asthma' },
             { path: 'active', value: 'true' },
@@ -194,6 +193,33 @@ describe('crossCheck', () => {
             convertedNotInComposition: [],
             originalNotInComposition: [],
         });
+    });
+
+    it.each(['Unknown', 'unknown', 'N/A', 'None', ' — '])('ignores a Composition row whose value is the placeholder %j', (placeholder) => {
+        const result = crossCheck({
+            rows: [{ title: 'Category', value: placeholder }],
+            converted: { resourceType: 'Condition', code: { text: 'x' } },
+            originals: [{ resourceType: 'Condition', code: { text: 'x' }, note: [{ text: placeholder }] }],
+        });
+        expect(result.rowsMissingFromConverted).toEqual([]);
+        expect(result.convertedNotInComposition).toEqual([]);
+    });
+
+    it('still flags an original value when the Composition row for it is a placeholder', () => {
+        const result = crossCheck({
+            rows: [{ title: 'Onset Date', value: 'Unknown' }, { title: 'Name', value: 'Diabetes' }],
+            converted: { resourceType: 'Condition', code: { text: 'Diabetes' } },
+            originals: [{ resourceType: 'Condition', code: { text: 'Diabetes' }, onsetDateTime: '2019-04-02' }],
+        });
+        expect(result.originalNotInComposition).toEqual([{ path: 'onsetDateTime', value: '2019-04-02' }]);
+    });
+
+    it('does not flag a coding code, which no display row can confirm', () => {
+        const result = crossCheck({
+            rows: [{ title: 'Name', value: 'Diabetes' }],
+            converted: { resourceType: 'Condition', code: { coding: [{ code: '44054006', display: 'Diabetes' }] } },
+        });
+        expect(result.convertedNotInComposition).toEqual([]);
     });
 
     it('reports nothing for the original when none is given', () => {

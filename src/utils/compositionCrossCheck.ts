@@ -51,8 +51,9 @@ export function extractRows(sections: FhirResource[]): CompositionRow[] {
     return rows;
 }
 
-// Fields whose values are plumbing (identifiers of systems, links), not content a Composition row shows.
-const PLUMBING_FIELD = /\.(system|url|version|userSelected|reference|type)$/;
+// Fields whose values are plumbing (identifiers of systems, links, codes), not content a Composition row shows.
+// `coding[n].code` is plumbing here too: rows carry display text, so a code can never match a row.
+const PLUMBING_FIELD = /\.(system|url|version|userSelected|reference|type)$|coding\[\d+\]\.code$/;
 const TOP_LEVEL_SKIPPED = new Set(['resourceType', 'meta', 'text']);
 
 // Primitive values of a resource as strings with their paths, minus plumbing and the differences that
@@ -77,6 +78,11 @@ export function resourceLeaves(resource: FhirResource): Leaf[] {
     }
     return leaves;
 }
+
+// A row that says "Unknown" (or similar) is the Composition saying it has no value, not a value the
+// converter should carry, so it is not a claim to check.
+const PLACEHOLDER_VALUES = new Set(['unknown', 'n/a', 'na', 'none', 'null', 'not specified', 'not available', '-', '—']);
+const isPlaceholder = (value: string): boolean => PLACEHOLDER_VALUES.has(value.toLowerCase().trim());
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
 const normalize = (value: string): string => value.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -127,7 +133,7 @@ export function crossCheck({
             originalNotInComposition: [],
         };
     }
-    const rowValues = rows.map((row) => row.value);
+    const rowValues = rows.filter((row) => !isPlaceholder(row.value)).map((row) => row.value);
     const convertedLeaves = resourceLeaves(converted);
     const convertedValues = convertedLeaves.map((leaf) => leaf.value);
     const originalLeaves = originals.flatMap(resourceLeaves);
@@ -135,7 +141,7 @@ export function crossCheck({
 
     return {
         rowCount: rows.length,
-        rowsMissingFromConverted: rows.filter((row) => !appearsIn(row.value, convertedValues)),
+        rowsMissingFromConverted: rows.filter((row) => !isPlaceholder(row.value) && !appearsIn(row.value, convertedValues)),
         convertedNotInComposition: convertedLeaves.filter(
             (leaf) => !appearsIn(leaf.value, rowValues) && !appearsIn(leaf.value, originalValues)
         ),

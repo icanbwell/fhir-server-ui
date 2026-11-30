@@ -1771,10 +1771,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@icanbwell/fhir-composition-converter@npm:0.1.1":
-  version: 0.1.1
-  resolution: "@icanbwell/fhir-composition-converter@npm:0.1.1"
-  checksum: 10c0/d62c23e570be3b160ca13aa87704f978e577ae4aeaa75b98716046a3da119914f8fa4a799e5f1985e633849bc5a380eb4bf9f2615f42c7ec22686ea6b0a5fafa
+"@icanbwell/fhir-composition-converter@npm:0.1.2":
+  version: 0.1.2
+  resolution: "@icanbwell/fhir-composition-converter@npm:0.1.2"
+  checksum: 10c0/583978a9e7899c4172d5bdf87c838517eec5a0605faf06509b6c4059ade4d962e08ed82e0d8900f133dbee6e6632a9553b4342fc132d870dbadc23b45476063f
   languageName: node
   linkType: hard
 
@@ -5536,7 +5536,7 @@ __metadata:
     "@fontsource/open-sans": "npm:^5.3.0"
     "@fontsource/quicksand": "npm:^5.3.0"
     "@icanbwell/baileyai-chat-ui": "npm:^1.6.0"
-    "@icanbwell/fhir-composition-converter": "npm:0.1.1"
+    "@icanbwell/fhir-composition-converter": "npm:0.1.2"
     "@mui/icons-material": "npm:^9.0.1"
     "@mui/material": "npm:^9.0.1"
     "@mui/x-date-pickers": "npm:^9.3.0"

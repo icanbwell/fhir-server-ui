@@ -114,6 +114,9 @@ const respond = (originalResponse: { status: number; json: unknown }) =>
         )
     );
 
+// Every card starts collapsed; open one by clicking its summary row.
+const openCard = async (title: string) => fireEvent.click(await screen.findByText(title));
+
 describe('CompositionComparePage', () => {
     beforeEach(() => {
         getDataMock.mockReset();
@@ -128,6 +131,10 @@ describe('CompositionComparePage', () => {
         });
 
         renderPage();
+        // A card with differences is still collapsed until opened.
+        await screen.findByText('Condition/conv1');
+        expect(screen.queryByText('code.text')).not.toBeInTheDocument();
+        await openCard('Condition/conv1');
 
         await waitFor(() => expect(screen.getByText('code.text')).toBeInTheDocument());
         expect(screen.getAllByText('"converted"').length).toBeGreaterThan(0);
@@ -141,6 +148,7 @@ describe('CompositionComparePage', () => {
         });
 
         renderPage();
+        await openCard('Condition/conv1');
 
         await waitFor(() => expect(screen.getByText('section-rows: Name')).toBeInTheDocument());
         expect(screen.getByText('In the Composition')).toBeInTheDocument();
@@ -153,6 +161,7 @@ describe('CompositionComparePage', () => {
         });
 
         renderPage();
+        await openCard('Condition/conv1');
 
         await waitFor(() => expect(screen.getByText('Name: zebra stripes')).toBeInTheDocument());
         expect(screen.getByText('Composition says it, converted does not')).toBeInTheDocument();
@@ -311,6 +320,7 @@ describe('CompositionComparePage', () => {
         });
 
         renderPage();
+        await openCard('Condition/conv1');
 
         await waitFor(() =>
             expect(screen.getByText(/Not compared: unreadable \(no access\)/)).toBeInTheDocument()

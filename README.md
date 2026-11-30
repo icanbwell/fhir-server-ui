@@ -102,6 +102,7 @@ make generate_types
 ## Feature Documentation
 
 - [Composition Summary Screen](docs/composition-summary-screen.md) — how the readable Composition view (`/composition-summary/...`) is implemented.
+- [Composition Compare Page](docs/composition-compare.md) — how the compare page (`/composition-compare/...`) matches a Composition, its source resources and the converted resources.
 - [Runtime Environment Configuration](docs/runtime-environment-config.md) — how to supply `REACT_APP_*` config at container start instead of baking it into the build, for containerized deployments.
 - [Upload Document](docs/upload-document.md) — how the "Upload Document" admin tool (`/document-upload/...`) creates a `DocumentReference` + `Binary` pair from a file picked in the browser.
 

@@ -114,6 +114,9 @@ const respond = (originalResponse: { status: number; json: unknown }) =>
         )
     );
 
+// Every card starts collapsed; open one by clicking its summary row.
+const openCard = async (title: string): Promise<boolean> => fireEvent.click(await screen.findByText(title));
+
 describe('CompositionComparePage', () => {
     beforeEach(() => {
         getDataMock.mockReset();
@@ -128,6 +131,10 @@ describe('CompositionComparePage', () => {
         });
 
         renderPage();
+        // A card with differences is still collapsed until opened.
+        await screen.findByText('Condition/conv1');
+        expect(screen.queryByText('code.text')).not.toBeInTheDocument();
+        await openCard('Condition/conv1');
 
         await waitFor(() => expect(screen.getByText('code.text')).toBeInTheDocument());
         expect(screen.getAllByText('"converted"').length).toBeGreaterThan(0);
@@ -141,6 +148,7 @@ describe('CompositionComparePage', () => {
         });
 
         renderPage();
+        await openCard('Condition/conv1');
 
         await waitFor(() => expect(screen.getByText('section-rows: Name')).toBeInTheDocument());
         expect(screen.getByText('In the Composition')).toBeInTheDocument();
@@ -153,6 +161,7 @@ describe('CompositionComparePage', () => {
         });
 
         renderPage();
+        await openCard('Condition/conv1');
 
         await waitFor(() => expect(screen.getByText('Name: zebra stripes')).toBeInTheDocument());
         expect(screen.getByText('Composition says it, converted does not')).toBeInTheDocument();
@@ -311,6 +320,7 @@ describe('CompositionComparePage', () => {
         });
 
         renderPage();
+        await openCard('Condition/conv1');
 
         await waitFor(() =>
             expect(screen.getByText(/Not compared: unreadable \(no access\)/)).toBeInTheDocument()
@@ -391,7 +401,7 @@ describe('CompositionComparePage', () => {
 
         it('hides expected differences by default and shows them when asked', async () => {
             // The Composition row ("zebra stripes") is also in the converted resource, so this card has no converter
-            // suspects and starts collapsed.
+            // suspects. Only the new id and source link differ, and those are expected.
             respond({ status: 200, json: { resourceType: 'Condition', id: 'c1', code: { text: 'zebra stripes' } } });
             mapCompositionMock.mockReturnValue({
                 resources: [{ ...converted, code: { text: 'zebra stripes' } }],
@@ -399,15 +409,33 @@ describe('CompositionComparePage', () => {
             });
 
             renderPage();
+            await openCard('Condition/conv1');
 
             await waitFor(() => expect(screen.getByText('matches original')).toBeInTheDocument());
+            expect(screen.queryByText('Field differences (original vs converted)')).not.toBeInTheDocument();
 
             fireEvent.click(screen.getByRole('switch', { name: /show expected differences/i }));
 
             await waitFor(() => expect(screen.getByText('3 difference(s)')).toBeInTheDocument());
-            // The card keeps the open/closed state the user left it in; flipping the switch must not reset it.
-            expect(screen.queryByText('Field differences (original vs converted)')).not.toBeInTheDocument();
+            expect(screen.getByText('Field differences (original vs converted)')).toBeInTheDocument();
             expect(screen.queryByText('matches original')).not.toBeInTheDocument();
+        });
+
+        it('keeps a card open when the expected-differences switch is flipped', async () => {
+            respond({ status: 200, json: { resourceType: 'Condition', id: 'c1', code: { text: 'zebra stripes' } } });
+            mapCompositionMock.mockReturnValue({
+                resources: [{ ...converted, code: { text: 'zebra stripes' } }],
+                report: emptyReport,
+            });
+
+            renderPage();
+            await openCard('Condition/conv1');
+            await waitFor(() => expect(screen.getByText('In the Composition')).toBeInTheDocument());
+
+            fireEvent.click(screen.getByRole('switch', { name: /show expected differences/i }));
+
+            await waitFor(() => expect(screen.getByText('3 difference(s)')).toBeInTheDocument());
+            expect(screen.getByText('In the Composition')).toBeInTheDocument();
         });
 
         it('lists a resource with differences before one that matches', async () => {

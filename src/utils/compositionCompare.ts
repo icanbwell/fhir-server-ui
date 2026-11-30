@@ -1,4 +1,4 @@
-// Pure helpers for the DEV-only Composition compare page: collect the originals a summary
+// Pure helpers for the Composition compare page: collect the originals a summary
 // Composition references, classify each fetch, pair converted resources with their originals,
 // and diff a pair. No I/O and no mapper import, so every function is testable with synthetic data.
 
@@ -18,7 +18,23 @@ export type OriginalFetchResult = {
     reference: string;
     status: OriginalStatus;
     resource?: FhirResource;
+    // HTTP status of a failed fetch, kept so the page can say more than "fetch failed". Never the body.
+    httpStatus?: number;
 };
+
+// One label per status, used for both the per-original chip and the "not compared" reason.
+export const ORIGINAL_STATUS_LABEL: Record<OriginalStatus, string> = {
+    ok: 'readable',
+    unauthorized: 'session expired',
+    unreadable: 'unreadable (no access)',
+    'not-found': 'original not found',
+    failed: 'fetch failed',
+    'not-loaded': 'not loaded (over the page limit)',
+};
+
+/** Where the compare page for a Composition lives. The one place the path is built. */
+export const compositionComparePath = (id: string): string =>
+    `/composition-compare/4_0_0/Composition/${encodeURIComponent(id)}`;
 
 export type ConvertedPair = {
     converted: FhirResource;
@@ -36,6 +52,7 @@ export type DiffEntry = {
 // URLs, so anything that could change the path or the operation is refused rather than escaped: no
 // `..`, `?`, `$`, `%` or further `/` (which would reach `$everything`, `$export`, search parameters or
 // other paths), and bounded lengths.
+// Bounds: a FHIR id is at most 64 characters; a resource type name is far shorter than 64.
 const FETCHABLE_REFERENCE = /^[A-Z][A-Za-z]{1,63}\/[A-Za-z0-9\-.]{1,64}$/;
 const isFetchableReference = (reference: string): boolean =>
     FETCHABLE_REFERENCE.test(reference) && !reference.endsWith('/.') && !reference.endsWith('/..');
@@ -81,6 +98,13 @@ export function collectSectionReferences(composition: FhirResource): SectionRefe
 const OUTCOME_CODES_UNREADABLE = new Set(['forbidden', 'security', 'login', 'suppressed']);
 const OUTCOME_CODES_NOT_FOUND = new Set(['not-found', 'deleted']);
 
+/**
+ * Classifies the response to reading one original, so an original the user cannot read is never mistaken
+ * for a converter fault.
+ * @param httpStatus HTTP status of the response, or undefined when the request never completed
+ * @param json parsed response body, or null when it was empty or not JSON
+ * @returns 'ok' only for a 2xx body that is a resource (not an OperationOutcome)
+ */
 export function classifyOriginalFetch(httpStatus: number | undefined, json: unknown): OriginalStatus {
     const body = json as FhirResource | null | undefined;
     const isOutcome = body?.resourceType === 'OperationOutcome';
@@ -284,14 +308,13 @@ export type PairVerdict =
     | { kind: 'not-compared'; reason: string }
     | { kind: 'converted-only' };
 
-export const NOT_COMPARED_REASON: Record<Exclude<OriginalStatus, 'ok'>, string> = {
-    unauthorized: 'session expired',
-    unreadable: 'unreadable (no access)',
-    'not-found': 'original not found',
-    failed: 'fetch failed',
-    'not-loaded': 'original not loaded (over the page limit)',
-};
-
+/**
+ * The page's verdict for one converted resource against the original(s) it was built from. Originals that
+ * were unreadable, missing, not loaded or merged are 'not-compared'; they are never counted as differences.
+ * @param pair a converted resource with its paired originals
+ * @param usage how each original is used across all pairs, from classifyOriginalUsage
+ * @param options.ignoreExpected drop differences that exist by construction (new id, source link); default true
+ */
 export function comparePair(
     pair: ConvertedPair,
     usage: Map<string, OriginalUsage>,
@@ -305,7 +328,8 @@ export function comparePair(
         return { kind: 'not-compared', reason: 'merged original (several sources feed this resource)' };
     }
     if (only.status !== 'ok' || !only.resource) {
-        return { kind: 'not-compared', reason: only.status === 'ok' ? 'fetch failed' : NOT_COMPARED_REASON[only.status] };
+        const label = only.status === 'ok' ? ORIGINAL_STATUS_LABEL.failed : ORIGINAL_STATUS_LABEL[only.status];
+        return { kind: 'not-compared', reason: only.httpStatus ? `${label} (HTTP ${only.httpStatus})` : label };
     }
     const prepare = ignoreExpected ? stripExpectedDifferences : (resource: FhirResource) => resource;
     const diff = diffResources(prepare(pair.converted), prepare(only.resource));

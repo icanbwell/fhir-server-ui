@@ -1,4 +1,4 @@
-// Three-way check for the DEV-only Composition compare page. A wrong value in a converted resource can
+// Three-way check for the Composition compare page. A wrong value in a converted resource can
 // come from two places: the Composition never carried what the original had (upstream, the composition
 // service), or the Composition carried it and the mapper dropped or changed it (the converter). Diffing
 // original against converted alone cannot tell them apart; comparing each against the Composition's
@@ -97,6 +97,8 @@ const narrativeText = (resource: FhirResource): string => htmlToText(resource?.t
 
 const isPlaceholder = (value: string): boolean => PLACEHOLDER_VALUES.has(value.toLowerCase().trim());
 
+// Length of the `yyyy-mm-dd` prefix of an ISO date or datetime.
+const ISO_DATE_LENGTH = 10;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
 const normalize = (value: string): string => value.toLowerCase().replace(/\s+/g, ' ').trim();
 // Words only, so containment cannot match inside a longer word ("tens" in "hypertension").
@@ -113,7 +115,7 @@ function sameValue(a: string, b: string): boolean {
         return true;
     }
     if (ISO_DATE.test(x) && ISO_DATE.test(y)) {
-        return x.slice(0, 10) === y.slice(0, 10);
+        return x.slice(0, ISO_DATE_LENGTH) === y.slice(0, ISO_DATE_LENGTH);
     }
     const [shorter, longer] = x.length <= y.length ? [a, b] : [b, a];
     return (

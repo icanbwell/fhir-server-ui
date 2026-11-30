@@ -21,7 +21,7 @@ import {
     TableRow,
     Typography,
 } from '@mui/material';
-import { CompositionResourceMapper, MappingReport } from '@icanbwell/fhir-composition-converter';
+import { ConversionReport, convertComposition } from '../adapters/compositionConverter';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
 import CompositionSummary, { SectionGroup } from '../components/CompositionSummary';
@@ -43,6 +43,7 @@ import {
     PairVerdict,
     mapWithConcurrency,
     OriginalFetchResult,
+    ORIGINAL_STATUS_LABEL,
     OriginalStatus,
     OriginalUsage,
     pairConvertedWithOriginals,
@@ -56,15 +57,6 @@ const FETCH_CONCURRENCY = 5;
 const MAX_ORIGINALS = 200;
 const MAX_AUTO_EXPANDED = 20;
 
-const STATUS_LABEL: Record<OriginalStatus, string> = {
-    ok: 'readable',
-    unauthorized: 'session expired',
-    unreadable: 'unreadable (no access)',
-    'not-found': 'original not found',
-    failed: 'fetch failed',
-    'not-loaded': 'not loaded (over limit)',
-};
-
 const STATUS_COLOR: Record<OriginalStatus, 'success' | 'warning' | 'error' | 'default'> = {
     ok: 'success',
     unauthorized: 'error',
@@ -75,7 +67,7 @@ const STATUS_COLOR: Record<OriginalStatus, 'success' | 'warning' | 'error' | 'de
 };
 
 // What each mapper-report list means for someone hunting converter bugs.
-const REPORT_SECTIONS: { key: keyof MappingReport; label: string; meaning: string }[] = [
+const REPORT_SECTIONS: { key: keyof ConversionReport; label: string; meaning: string }[] = [
     {
         key: 'unknownRows',
         label: 'Unknown rows',
@@ -124,7 +116,7 @@ const formatReportItem = (item: unknown): string => {
 
 const preview = (value: unknown): string => (value === undefined ? '' : JSON.stringify(value));
 
-const reportCount = (report: MappingReport): number =>
+const reportCount = (report: ConversionReport): number =>
     REPORT_SECTIONS.reduce(
         (total, { key }) => total + ((report[key] as unknown[] | undefined)?.length ?? 0),
         0
@@ -152,7 +144,7 @@ const verdictChip = (verdict: PairVerdict) => {
     }
 };
 
-const MapperReport = ({ report }: { report: MappingReport }) => (
+const MapperReport = ({ report }: { report: ConversionReport }) => (
     <Box sx={{ mb: 3 }}>
         <Typography variant="h6">2. What the mapper skipped or guessed</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
@@ -210,9 +202,9 @@ const OriginalChips = ({
                 size="small"
                 variant="outlined"
                 color={STATUS_COLOR[original.status]}
-                label={`${original.reference} — ${STATUS_LABEL[original.status]}${
-                    usage.get(original.reference) === 'merged' ? ' · merged' : ''
-                }`}
+                label={`${original.reference} — ${ORIGINAL_STATUS_LABEL[original.status]}${
+                    original.httpStatus ? ` (HTTP ${original.httpStatus})` : ''
+                }${usage.get(original.reference) === 'merged' ? ' · merged' : ''}`}
             />
         ))}
     </Box>
@@ -379,7 +371,7 @@ const PairDetails = ({
                                 <PreJson data={original.resource} />
                             ) : (
                                 <Typography variant="body2">
-                                    {STATUS_LABEL[original.status]}
+                                    {ORIGINAL_STATUS_LABEL[original.status]}
                                 </Typography>
                             )}
                         </Box>
@@ -527,6 +519,8 @@ const CompositionComparePage: React.FC = () => {
                             reference,
                             status,
                             resource: status === 'ok' ? original.json : undefined,
+                            // Status code only, never the body: enough to tell a 500 from a 502 when debugging.
+                            httpStatus: status === 'ok' ? undefined : original.status,
                         };
                     }
                 );
@@ -542,10 +536,13 @@ const CompositionComparePage: React.FC = () => {
                     .slice(MAX_ORIGINALS)
                     .map((reference) => ({ reference, status: 'not-loaded' as const }));
                 setOriginals([...fetched, ...notLoaded]);
-            } catch {
-                // Deliberately no logging of the error or response: prod data is PHI.
+            } catch (error) {
+                // Deliberately no logging of the error or response: prod data is PHI. Only the error class
+                // (never its message, which could echo data) is shown, so a failure is still diagnosable.
                 if (!cancelled) {
-                    setErrorMessage('Failed to load the Composition.');
+                    setErrorMessage(
+                        `Failed to load the Composition${error instanceof Error ? ` (${error.name})` : ''}.`
+                    );
                 }
             } finally {
                 if (!cancelled) {
@@ -569,7 +566,7 @@ const CompositionComparePage: React.FC = () => {
         }
         try {
             return {
-                result: new CompositionResourceMapper().mapComposition(composition as FhirResource),
+                result: convertComposition(composition as FhirResource),
             };
         } catch (error) {
             return { error: error instanceof Error ? error.message : 'Mapper failed' };

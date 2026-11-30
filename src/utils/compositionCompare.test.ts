@@ -8,6 +8,7 @@ import {
     comparePair,
     findSectionsForReferences,
     stripExpectedDifferences,
+    compositionComparePath,
     ConvertedPair,
     OriginalUsage,
     mapWithConcurrency,
@@ -359,7 +360,7 @@ describe('comparePair', () => {
         ['not-found', 'original not found'],
         ['failed', 'fetch failed'],
         ['unauthorized', 'session expired'],
-        ['not-loaded', 'original not loaded (over the page limit)'],
+        ['not-loaded', 'not loaded (over the page limit)'],
     ] as const)('is not-compared (never a difference) when the original is %s', (status, reason) => {
         const pair: ConvertedPair = {
             converted: { resourceType: 'Condition', code: { text: 'b' } },
@@ -401,5 +402,39 @@ describe('findSectionsForReferences', () => {
     it('returns nothing when no section lists the reference', () => {
         expect(titles(['Condition/zzz'])).toEqual([]);
         expect(titles([])).toEqual([]);
+    });
+});
+
+describe('diffResources boundaries', () => {
+    it.each([
+        ['an empty array', []],
+        ['an empty object', {}],
+    ])('reports %s as present, not as absent, when the other side lacks the key', (_label, empty) => {
+        expect(diffResources({ a: empty }, {})).toEqual([{ path: 'a', kind: 'added', converted: empty }]);
+        expect(diffResources({}, { a: empty })).toEqual([{ path: 'a', kind: 'removed', original: empty }]);
+    });
+
+    it('treats an empty array and an empty object under the same key as a change', () => {
+        expect(diffResources({ a: [] }, { a: {} })).toEqual([{ path: 'a', kind: 'changed', converted: [], original: {} }]);
+    });
+});
+
+describe('compositionComparePath', () => {
+    it.each([
+        ['abc-123', '/composition-compare/4_0_0/Composition/abc-123'],
+        ['a/b', '/composition-compare/4_0_0/Composition/a%2Fb'],
+        ['a b?', '/composition-compare/4_0_0/Composition/a%20b%3F'],
+    ])('builds the path for %s', (id, expected) => {
+        expect(compositionComparePath(id)).toBe(expected);
+    });
+});
+
+describe('comparePair failure detail', () => {
+    it('names the HTTP status of a failed original, and nothing else about it', () => {
+        const pair: ConvertedPair = {
+            converted: {},
+            originals: [{ reference: 'Condition/c1', status: 'failed', httpStatus: 502 }],
+        };
+        expect(comparePair(pair, new Map())).toEqual({ kind: 'not-compared', reason: 'fetch failed (HTTP 502)' });
     });
 });

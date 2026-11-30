@@ -12,7 +12,7 @@ const { getDataMock, mapCompositionMock } = vi.hoisted(() => ({
     mapCompositionMock: vi.fn(),
 }));
 
-// External boundaries: the FHIR server (BaseApi) and the converter package. Layout chrome and the
+// External boundaries: the FHIR server (BaseApi) and the converter (via its adapter). Layout chrome and the
 // Composition summary renderer are stubbed because they are not what this page's behavior is about.
 vi.mock('../api/baseApi', () => ({
     default: class {
@@ -29,12 +29,9 @@ vi.mock('../api/fhirApi', () => ({
         }
     },
 }));
-vi.mock('@icanbwell/fhir-composition-converter', () => ({
-    CompositionResourceMapper: class {
-        mapComposition(...args: unknown[]) {
-            return mapCompositionMock(...args);
-        }
-    },
+// The page reaches the converter only through the adapter, so that is the boundary mocked here.
+vi.mock('../adapters/compositionConverter', () => ({
+    convertComposition: (...args: unknown[]) => mapCompositionMock(...args),
 }));
 vi.mock('../components/Header', () => ({ default: () => null }));
 vi.mock('../components/Footer', () => ({ default: () => null }));
@@ -312,5 +309,99 @@ describe('CompositionComparePage', () => {
             '/4_0_0/Composition/comp1',
             '/4_0_0/Condition/c1',
         ]);
+    });
+    describe('error paths and boundaries', () => {
+        const compositionResponse = (json: unknown, status = 200) => ({ status, json, incomplete: false });
+
+        it('shows only the error class when loading the Composition throws, never its message', async () => {
+            getDataMock.mockRejectedValue(new TypeError('patient-detail-that-must-not-show'));
+
+            renderPage();
+
+            await waitFor(() =>
+                expect(screen.getByText('Failed to load the Composition (TypeError).')).toBeInTheDocument()
+            );
+            expect(screen.queryByText(/patient-detail-that-must-not-show/)).not.toBeInTheDocument();
+        });
+
+        it('says so when the response is not a Composition, with the HTTP status', async () => {
+            getDataMock.mockResolvedValue(compositionResponse({ resourceType: 'Patient', id: 'p1' }));
+
+            renderPage();
+
+            await waitFor(() => expect(screen.getByText('Could not load Composition (200).')).toBeInTheDocument());
+        });
+
+        it('shows the HTTP status for an original that fails with a server error, as not compared', async () => {
+            respond({ status: 500, json: null });
+
+            renderPage();
+
+            await waitFor(() => expect(screen.getAllByText(/fetch failed \(HTTP 500\)/).length).toBeGreaterThan(0));
+            expect(screen.queryByText(/Mapper error/)).not.toBeInTheDocument();
+        });
+
+        it('treats an original whose request throws as failed, not as a crash', async () => {
+            getDataMock.mockImplementation(({ urlString }: { urlString: string }) =>
+                urlString === '/4_0_0/Composition/comp1'
+                    ? Promise.resolve(compositionResponse(composition))
+                    : Promise.reject(new Error('network down'))
+            );
+
+            renderPage();
+
+            await waitFor(() => expect(screen.getAllByText(/Condition\/c1 — fetch failed/).length).toBeGreaterThan(0));
+        });
+
+        it('hides expected differences by default and shows them when asked', async () => {
+            respond({ status: 200, json: { resourceType: 'Condition', id: 'c1', code: { text: 'converted' } } });
+            mapCompositionMock.mockReturnValue({
+                resources: [{ ...converted, code: { text: 'converted' } }],
+                report: emptyReport,
+            });
+
+            renderPage();
+
+            await waitFor(() => expect(screen.getByText('matches original')).toBeInTheDocument());
+
+            fireEvent.click(screen.getByRole('switch', { name: /show expected differences/i }));
+
+            await waitFor(() => expect(screen.getByText('3 difference(s)')).toBeInTheDocument());
+            expect(screen.queryByText('matches original')).not.toBeInTheDocument();
+        });
+
+        it('lists a resource with differences before one that matches', async () => {
+            const twoSections = {
+                ...composition,
+                section: [
+                    { title: 'A', entry: [{ reference: 'Condition/c1' }] },
+                    { title: 'B', entry: [{ reference: 'Condition/c2' }] },
+                ],
+            };
+            const link = (reference: string) => [{ url: SOURCE_URL, valueReference: { reference } }];
+            getDataMock.mockImplementation(({ urlString }: { urlString: string }) =>
+                Promise.resolve(
+                    urlString === '/4_0_0/Composition/comp1'
+                        ? compositionResponse(twoSections)
+                        : compositionResponse({
+                              resourceType: 'Condition',
+                              code: { text: urlString.endsWith('c1') ? 'same' : 'original' },
+                          })
+                )
+            );
+            mapCompositionMock.mockReturnValue({
+                resources: [
+                    { resourceType: 'Condition', id: 'clean', code: { text: 'same' }, extension: link('Condition/c1') },
+                    { resourceType: 'Condition', id: 'bad', code: { text: 'changed' }, extension: link('Condition/c2') },
+                ],
+                report: emptyReport,
+            });
+
+            renderPage();
+
+            const bad = await screen.findByText('Condition/bad');
+            const clean = await screen.findByText('Condition/clean');
+            expect(bad.compareDocumentPosition(clean) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        });
     });
 });

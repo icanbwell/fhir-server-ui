@@ -64,8 +64,10 @@ References are normalized to `Type/id` before lookup, so `Type/id`, `Type/id/_hi
 - Originals that no converted resource claims appear under "produced no converted resource" (the mapper may have
   dropped them). Originals that were never fetched are excluded, because they are not evidence of a dropped entry.
 
-`classifyOriginalUsage` then labels each original `used` (listed by one single-source resource), `merged` (listed
-by a resource with other sources, so a field diff against it alone is not meaningful) or `not-used`.
+`classifyOriginalUsage` then labels each original `used` (claimed by exactly one resource that has only that
+source), `merged` or `not-used` (claimed by none). An original is `merged` when its resource has several sources,
+when the resource has a source reference that was not fetched, or when more than one resource claims it. A field
+diff against a merged original is not meaningful, so such pairs are reported as not compared.
 
 ### 5. Pair to Composition sections
 
@@ -78,8 +80,8 @@ converter suspect.
 
 ## What each card shows
 
-Cards are sorted with problems first (converter suspects or differences), then clean matches, then uncomparable
-ones. Every card starts collapsed. Its details mount only when opened, so a large Composition does not render
+Cards are sorted with problems first (converter suspects or differences), then not-compared, then converted-only,
+then clean matches last. Every card starts collapsed. Its details mount only when opened, so a large Composition does not render
 hundreds of JSON trees at once.
 
 Expected differences (new id, source link) are hidden unless "Show expected differences" is switched on.

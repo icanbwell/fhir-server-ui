@@ -420,6 +420,23 @@ describe('CompositionComparePage', () => {
             expect(screen.queryByText('matches original')).not.toBeInTheDocument();
         });
 
+        it('keeps a card open when the expected-differences switch is flipped', async () => {
+            respond({ status: 200, json: { resourceType: 'Condition', id: 'c1', code: { text: 'zebra stripes' } } });
+            mapCompositionMock.mockReturnValue({
+                resources: [{ ...converted, code: { text: 'zebra stripes' } }],
+                report: emptyReport,
+            });
+
+            renderPage();
+            await openCard('Condition/conv1');
+            await waitFor(() => expect(screen.getByText('In the Composition')).toBeInTheDocument());
+
+            fireEvent.click(screen.getByRole('switch', { name: /show expected differences/i }));
+
+            await waitFor(() => expect(screen.getByText('3 difference(s)')).toBeInTheDocument());
+            expect(screen.getByText('In the Composition')).toBeInTheDocument();
+        });
+
         it('lists a resource with differences before one that matches', async () => {
             const twoSections = {
                 ...composition,

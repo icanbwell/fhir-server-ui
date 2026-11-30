@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CompositionComparePage from './CompositionComparePage';
@@ -179,10 +179,84 @@ describe('CompositionComparePage', () => {
 
         renderPage();
 
+        // A clean-matching card starts collapsed and mounts its details only when opened.
+        const card = await screen.findByText('Condition/conv1');
+        expect(screen.queryByText('Kept in the narrative only')).not.toBeInTheDocument();
+        fireEvent.click(card);
         await waitFor(() => expect(screen.getByText('Kept in the narrative only')).toBeInTheDocument());
         expect(screen.getByText('Name: zebra stripes')).toBeInTheDocument();
         expect(screen.getByText('0 with converter suspects')).toBeInTheDocument();
         expect(screen.queryByText(/converter suspect\(s\)/)).not.toBeInTheDocument();
+    });
+
+    it('never requests a hostile reference and says how many were skipped', async () => {
+        getDataMock.mockImplementation(({ urlString }: { urlString: string }) =>
+            Promise.resolve(
+                urlString === '/4_0_0/Composition/comp1'
+                    ? {
+                          status: 200,
+                          json: {
+                              ...composition,
+                              section: [
+                                  {
+                                      title: 'Conditions',
+                                      entry: [
+                                          { reference: 'Condition/c1' },
+                                          { reference: 'Patient/$everything' },
+                                          { reference: 'Group/$export' },
+                                          { reference: 'Condition/..' },
+                                      ],
+                                  },
+                              ],
+                          },
+                          incomplete: false,
+                      }
+                    : { status: 200, json: { resourceType: 'Condition', id: 'c1' }, incomplete: false }
+            )
+        );
+
+        renderPage();
+
+        await waitFor(() => expect(screen.getByText(/3 section reference\(s\) were not fetched/)).toBeInTheDocument());
+        expect(getDataMock.mock.calls.map(([params]) => params.urlString)).toEqual([
+            '/4_0_0/Composition/comp1',
+            '/4_0_0/Condition/c1',
+        ]);
+    });
+
+    it('loads only the first 200 originals and marks the rest not loaded', async () => {
+        const entries = Array.from({ length: 205 }, (_, index) => ({ reference: `Condition/c${index}` }));
+        getDataMock.mockImplementation(({ urlString }: { urlString: string }) =>
+            Promise.resolve(
+                urlString === '/4_0_0/Composition/comp1'
+                    ? { status: 200, json: { ...composition, section: [{ title: 'Conditions', entry: entries }] }, incomplete: false }
+                    : { status: 200, json: { resourceType: 'Condition', id: 'x' }, incomplete: false }
+            )
+        );
+
+        renderPage();
+
+        await waitFor(() => expect(screen.getByText(/only the first 200 were loaded/)).toBeInTheDocument());
+        expect(screen.getByText(/The other 5 are shown as not loaded/)).toBeInTheDocument();
+        expect(getDataMock).toHaveBeenCalledTimes(201);
+    });
+
+    it('aborts in-flight requests when the page is left', async () => {
+        const signals: AbortSignal[] = [];
+        getDataMock.mockImplementation(({ urlString, signal }: { urlString: string; signal: AbortSignal }) => {
+            signals.push(signal);
+            return urlString === '/4_0_0/Composition/comp1'
+                ? Promise.resolve({ status: 200, json: composition, incomplete: false })
+                : new Promise(() => {});
+        });
+
+        const { unmount } = renderPage();
+        await waitFor(() => expect(signals.length).toBeGreaterThan(1));
+        expect(signals.every((signal) => !signal.aborted)).toBe(true);
+
+        unmount();
+
+        expect(signals.every((signal) => signal.aborted)).toBe(true);
     });
 
     it('shows an unreadable original as not compared, not as a mapper error or a diff', async () => {

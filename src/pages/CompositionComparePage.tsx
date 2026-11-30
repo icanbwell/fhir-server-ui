@@ -50,6 +50,11 @@ import {
 import { CrossCheck, crossCheck, extractRows } from '../utils/compositionCrossCheck';
 
 const FETCH_CONCURRENCY = 5;
+// Most originals fetched for one Composition. A summary Composition can list thousands of entries; each is a
+// separate GET, so the rest are marked "not loaded" instead of fetched. Cards beyond this many auto-expanded
+// ones stay collapsed so the DOM stays small.
+const MAX_ORIGINALS = 200;
+const MAX_AUTO_EXPANDED = 20;
 
 const STATUS_LABEL: Record<OriginalStatus, string> = {
     ok: 'readable',
@@ -57,6 +62,7 @@ const STATUS_LABEL: Record<OriginalStatus, string> = {
     unreadable: 'unreadable (no access)',
     'not-found': 'original not found',
     failed: 'fetch failed',
+    'not-loaded': 'not loaded (over limit)',
 };
 
 const STATUS_COLOR: Record<OriginalStatus, 'success' | 'warning' | 'error' | 'default'> = {
@@ -65,6 +71,7 @@ const STATUS_COLOR: Record<OriginalStatus, 'success' | 'warning' | 'error' | 'de
     unreadable: 'warning',
     'not-found': 'default',
     failed: 'error',
+    'not-loaded': 'default',
 };
 
 // What each mapper-report list means for someone hunting converter bugs.
@@ -459,6 +466,7 @@ const CompositionComparePage: React.FC = () => {
     const [composition, setComposition] = useState<TComposition | null>(null);
     const [originals, setOriginals] = useState<OriginalFetchResult[]>([]);
     const [showExpected, setShowExpected] = useState<boolean>(false);
+    const [skippedReferences, setSkippedReferences] = useState<number>(0);
 
     const { fhirUrl } = useContext(EnvironmentContext);
     const { setUserDetails } = useContext(UserContext);
@@ -475,15 +483,19 @@ const CompositionComparePage: React.FC = () => {
         }
         document.title = `Composition/${id} compare`;
         let cancelled = false;
+        // Aborts every in-flight and pending request when the user navigates away or the id changes.
+        const controller = new AbortController();
 
         const load = async () => {
             setIsLoading(true);
             setErrorMessage(null);
             setComposition(null);
             setOriginals([]);
+            setSkippedReferences(0);
             try {
                 const response = await baseApi.getData({
                     urlString: `/4_0_0/Composition/${encodeURIComponent(id)}`,
+                    signal: controller.signal,
                 });
                 if (cancelled) {
                     return;
@@ -496,13 +508,19 @@ const CompositionComparePage: React.FC = () => {
                 }
                 setComposition(response.json);
 
-                const references = collectSectionReferences(response.json);
+                const { references: allReferences, skipped } = collectSectionReferences(response.json);
+                setSkippedReferences(skipped);
+                const references = allReferences.slice(0, MAX_ORIGINALS);
                 const settled = await mapWithConcurrency(
                     references,
                     FETCH_CONCURRENCY,
                     async (reference) => {
+                        // Each segment is encoded even though collectSectionReferences already guarantees a
+                        // plain Type/id: the URL must stay a single resource read.
+                        const [type, resourceId] = reference.split('/');
                         const original = await baseApi.getData({
-                            urlString: `/4_0_0/${reference}`,
+                            urlString: `/4_0_0/${encodeURIComponent(type)}/${encodeURIComponent(resourceId)}`,
+                            signal: controller.signal,
                         });
                         const status = classifyOriginalFetch(original.status, original.json);
                         return {
@@ -515,13 +533,15 @@ const CompositionComparePage: React.FC = () => {
                 if (cancelled) {
                     return;
                 }
-                setOriginals(
-                    settled.map((result, index) =>
-                        result.status === 'fulfilled'
-                            ? result.value
-                            : { reference: references[index], status: 'failed' as const }
-                    )
+                const fetched = settled.map((result, index) =>
+                    result.status === 'fulfilled'
+                        ? result.value
+                        : { reference: references[index], status: 'failed' as const }
                 );
+                const notLoaded = allReferences
+                    .slice(MAX_ORIGINALS)
+                    .map((reference) => ({ reference, status: 'not-loaded' as const }));
+                setOriginals([...fetched, ...notLoaded]);
             } catch {
                 // Deliberately no logging of the error or response: prod data is PHI.
                 if (!cancelled) {
@@ -537,6 +557,7 @@ const CompositionComparePage: React.FC = () => {
         load();
         return () => {
             cancelled = true;
+            controller.abort();
             document.title = 'FHIR Viewer';
         };
     }, [id, baseApi]);
@@ -557,7 +578,12 @@ const CompositionComparePage: React.FC = () => {
 
     const { pairs, unpairedOriginals, usage } = useMemo(() => {
         const paired = pairConvertedWithOriginals(mapping?.result?.resources ?? [], originals);
-        return { ...paired, usage: classifyOriginalUsage(paired.pairs, originals) };
+        return {
+            ...paired,
+            // An original that was never requested is not evidence the mapper dropped it.
+            unpairedOriginals: paired.unpairedOriginals.filter((original) => original.status !== 'not-loaded'),
+            usage: classifyOriginalUsage(paired.pairs, originals),
+        };
     }, [mapping, originals]);
 
     const verdicts = useMemo(
@@ -596,6 +622,7 @@ const CompositionComparePage: React.FC = () => {
 
     const sessionExpired = originals.some((original) => original.status === 'unauthorized');
     const unreadableCount = originals.filter((original) => original.status === 'unreadable').length;
+    const notLoadedCount = originals.filter((original) => original.status === 'not-loaded').length;
 
     return (
         <Box sx={{ width: '100%', minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
@@ -617,6 +644,19 @@ const CompositionComparePage: React.FC = () => {
                     <Alert severity="warning" sx={{ mb: 2 }}>
                         {unreadableCount} original(s) are unreadable with this token (no access).
                         They are shown as not compared, not as mapper errors.
+                    </Alert>
+                )}
+                {notLoadedCount > 0 && (
+                    <Alert severity="warning" sx={{ mb: 2 }}>
+                        This Composition references {notLoadedCount + MAX_ORIGINALS} resources; only the first{' '}
+                        {MAX_ORIGINALS} were loaded. The other {notLoadedCount} are shown as not loaded and are not
+                        compared.
+                    </Alert>
+                )}
+                {skippedReferences > 0 && (
+                    <Alert severity="info" sx={{ mb: 2 }}>
+                        {skippedReferences} section reference(s) were not fetched because they are not a plain
+                        Type/id reference. Their converted resources show as converted only.
                     </Alert>
                 )}
                 {mapping?.error && (
@@ -692,9 +732,13 @@ const CompositionComparePage: React.FC = () => {
                             <Accordion
                                 key={`${pair.converted.resourceType}-${pair.converted.id ?? index}-${verdict.kind}-${suspectCount(check)}`}
                                 disableGutters
+                                // Anything that is not a clean match opens by default, up to a cap; details mount only
+                                // when opened so a large Composition does not render hundreds of JSON trees at once.
                                 defaultExpanded={
-                                    verdict.kind === 'differs' || suspectCount(check) > 0
+                                    index < MAX_AUTO_EXPANDED &&
+                                    (verdict.kind !== 'identical' || suspectCount(check) > 0)
                                 }
+                                slotProps={{ transition: { mountOnEnter: true, unmountOnExit: true } }}
                             >
                                 <AccordionSummary>
                                     <Typography sx={{ mr: 2 }}>

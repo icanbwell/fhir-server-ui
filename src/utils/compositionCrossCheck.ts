@@ -8,7 +8,6 @@
 // row-to-field rules are the thing under test, so they are deliberately not reimplemented here. Matching
 // is therefore a heuristic (case/whitespace-insensitive equality or containment, dates by day). Treat a
 // hit as "look here", not as proof.
-import DOMPurify from 'dompurify';
 import { FhirResource, stripExpectedDifferences } from './compositionCompare';
 
 export type CompositionRow = { title: string; value: string };
@@ -29,8 +28,14 @@ export type CrossCheck = {
     originalNotInComposition: Leaf[];
 };
 
-const stripTags = (div: unknown): string =>
-    div ? DOMPurify.sanitize(String(div), { ALLOWED_TAGS: [] }).trim() : '';
+// Text of an HTML fragment, entities decoded (`&amp;` -> `&`). Parsed into an inert document and read via
+// textContent only, so nothing is executed and nothing is injected anywhere; the result is rendered as
+// React text. `cellSeparator` goes after each table cell/row/paragraph so adjacent cells never run together.
+function htmlToText(html: unknown, cellSeparator = ''): string {
+    const source = String(html ?? '');
+    const separated = cellSeparator ? source.replace(/<\/(td|th|tr|p|div)>/gi, cellSeparator) : source;
+    return (new DOMParser().parseFromString(separated, 'text/html').body.textContent ?? '').trim();
+}
 
 // Leaf rows ({title, text.div}) under the given sections, in document order. Nested groups are
 // walked; a row with no text is skipped.
@@ -44,7 +49,7 @@ export function extractRows(sections: FhirResource[]): CompositionRow[] {
             if (Array.isArray(node?.section) && node.section.length > 0) {
                 walk(node.section);
             } else {
-                const value = stripTags(node?.text?.div);
+                const value = htmlToText(node?.text?.div);
                 if (value) {
                     rows.push({ title: String(node?.title ?? ''), value });
                 }
@@ -88,10 +93,7 @@ export function resourceLeaves(resource: FhirResource): Leaf[] {
 const PLACEHOLDER_VALUES = new Set(['unknown', 'n/a', 'na', 'none', 'null', 'not specified', 'not available', '-', '—']);
 // The converted resource's narrative as plain text, one ` | ` between cells so a title never runs into the
 // next value. The converter writes every Composition row (mapped or not) into text.div as a table.
-function narrativeText(resource: FhirResource): string {
-    const html = String(resource?.text?.div ?? '').replace(/<\/(td|th|tr|p|div)>/gi, ' | ');
-    return new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
-}
+const narrativeText = (resource: FhirResource): string => htmlToText(resource?.text?.div, ' | ');
 
 const isPlaceholder = (value: string): boolean => PLACEHOLDER_VALUES.has(value.toLowerCase().trim());
 

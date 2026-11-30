@@ -20,27 +20,55 @@ import {
 // All fixtures are synthetic.
 
 describe('collectSectionReferences', () => {
-    it('collects relative references from nested sections, de-duplicated in first-seen order', () => {
+    const collect = (...references: string[]) => collectSectionReferences({ section: [{ entry: references.map((reference) => ({ reference })) }] });
+
+    it('collects references from nested sections, de-duplicated in first-seen order', () => {
         const composition = {
             section: [
                 { entry: [{ reference: 'Condition/c1' }, { reference: 'Condition/c1' }] },
                 { section: [{ entry: [{ reference: 'Procedure/p1' }] }], entry: [{ reference: 'Observation/o1' }] },
             ],
         };
-        expect(collectSectionReferences(composition)).toEqual(['Condition/c1', 'Observation/o1', 'Procedure/p1']);
+        expect(collectSectionReferences(composition)).toEqual({
+            references: ['Condition/c1', 'Observation/o1', 'Procedure/p1'],
+            skipped: 0,
+        });
     });
 
     it.each([
-        ['absolute URL', 'https://example.test/Condition/c1'],
-        ['contained reference', '#c1'],
-        ['versioned/pipe reference', 'Condition/c1|2'],
-        ['no type segment', 'c1'],
-    ])('skips a %s', (_label, reference) => {
-        expect(collectSectionReferences({ section: [{ entry: [{ reference }] }] })).toEqual([]);
+        ['an absolute URL', 'https://example.test/4_0_0/Condition/c1'],
+        ['a versioned reference', 'Condition/c1/_history/2'],
+    ])('normalizes %s to Type/id so it is fetched', (_label, reference) => {
+        expect(collect(reference)).toEqual({ references: ['Condition/c1'], skipped: 0 });
     });
 
-    it('returns an empty list when the Composition has no sections', () => {
-        expect(collectSectionReferences({})).toEqual([]);
+    // References come from server data and become request URLs: none of these may reach a request.
+    it.each([
+        ['path traversal', 'Condition/..'],
+        ['encoded path traversal', 'Condition/%2e%2e'],
+        ['the $everything operation', 'Patient/$everything'],
+        ['the $export operation', 'Group/$export'],
+        ['a search parameter', 'Condition/x?_count=100000'],
+        ['a wildcard include', 'Condition/x?_include=*'],
+        ['a pipe version', 'Condition/c1|2'],
+        ['extra path segments', 'Condition/a/b/c'],
+        ['a lowercase type', 'condition/c1'],
+        ['no type segment', 'c1'],
+        ['an over-long id', `Condition/${'a'.repeat(65)}`],
+    ])('refuses %s and counts it as skipped', (_label, reference) => {
+        expect(collect(reference)).toEqual({ references: [], skipped: 1 });
+    });
+
+    it('does not count contained references as skipped', () => {
+        expect(collect('#c1')).toEqual({ references: [], skipped: 0 });
+    });
+
+    it('counts each distinct skipped reference once', () => {
+        expect(collect('Patient/$everything', 'Patient/$everything', 'Group/$export')).toEqual({ references: [], skipped: 2 });
+    });
+
+    it('returns nothing when the Composition has no sections', () => {
+        expect(collectSectionReferences({})).toEqual({ references: [], skipped: 0 });
     });
 });
 
@@ -331,6 +359,7 @@ describe('comparePair', () => {
         ['not-found', 'original not found'],
         ['failed', 'fetch failed'],
         ['unauthorized', 'session expired'],
+        ['not-loaded', 'original not loaded (over the page limit)'],
     ] as const)('is not-compared (never a difference) when the original is %s', (status, reason) => {
         const pair: ConvertedPair = {
             converted: { resourceType: 'Condition', code: { text: 'b' } },

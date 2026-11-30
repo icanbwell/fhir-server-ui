@@ -35,6 +35,35 @@ describe('extractRows', () => {
     });
 });
 
+describe('rows containing HTML entities', () => {
+    // Built from extractRows, not hand-written, because the escaping happens while rows are extracted.
+    const sections = [{ title: 'Conditions', section: [row('Condition Name', '<div>Cold &amp; flu &lt;mild&gt;</div>')] }];
+
+    it('are decoded when extracted', () => {
+        expect(extractRows(sections)).toEqual([{ title: 'Condition Name', value: 'Cold & flu <mild>' }]);
+    });
+
+    it('are not reported as dropped when the narrative holds them (regression: &amp; false positive)', () => {
+        const converted = {
+            resourceType: 'Condition',
+            text: {
+                div: '<div><table><tr><th>Condition Name</th><td>Cold &amp; flu &lt;mild&gt;</td></tr></table></div>',
+            },
+        };
+
+        const result = crossCheck({ rows: extractRows(sections), converted });
+
+        expect(result.rowsMissingFromConverted).toEqual([]);
+        expect(result.rowsKeptInNarrative).toHaveLength(1);
+    });
+
+    it('does not execute or inject markup from a row', () => {
+        const rows = extractRows([{ section: [row('Note', '<div><img src=x onerror="window.__pwned=1">visible<script>window.__pwned=1</script></div>')] }]);
+        expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined();
+        expect(rows[0].value).not.toContain('<img');
+    });
+});
+
 describe('resourceLeaves', () => {
     it('lists primitive values with paths, minus plumbing, meta, text and expected differences', () => {
         const leaves = resourceLeaves({

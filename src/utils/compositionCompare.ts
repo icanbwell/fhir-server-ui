@@ -11,7 +11,8 @@ export const SOURCE_RESOURCE_EXTENSION_URL =
 
 // ok: fetched. unauthorized: 401, the session itself is invalid. unreadable: 403 / forbidden
 // OperationOutcome, the token lacks the scope. not-found: 404/410. failed: network, 5xx, or anything else.
-export type OriginalStatus = 'ok' | 'unauthorized' | 'unreadable' | 'not-found' | 'failed';
+// not-loaded: never requested because the page caps how many originals it fetches.
+export type OriginalStatus = 'ok' | 'unauthorized' | 'unreadable' | 'not-found' | 'failed' | 'not-loaded';
 
 export type OriginalFetchResult = {
     reference: string;
@@ -31,13 +32,28 @@ export type DiffEntry = {
     original?: unknown;
 };
 
-const RELATIVE_REFERENCE = /^[A-Za-z]+\/[^/|#\s]+$/;
+// Only a plain `Type/id` is ever requested. References come from server data and are put into request
+// URLs, so anything that could change the path or the operation is refused rather than escaped: no
+// `..`, `?`, `$`, `%` or further `/` (which would reach `$everything`, `$export`, search parameters or
+// other paths), and bounded lengths.
+const FETCHABLE_REFERENCE = /^[A-Z][A-Za-z]{1,63}\/[A-Za-z0-9\-.]{1,64}$/;
+const isFetchableReference = (reference: string): boolean =>
+    FETCHABLE_REFERENCE.test(reference) && !reference.endsWith('/.') && !reference.endsWith('/..');
 
-// Relative `Type/id` references from section[].entry[] (including nested sections), de-duplicated in
-// first-seen order. Absolute URLs and contained (#id) references are skipped: only same-server
-// relative references can be fetched through the configured FHIR base URL.
-export function collectSectionReferences(composition: FhirResource): string[] {
+export type SectionReferences = {
+    // Fetchable `Type/id` references, de-duplicated in first-seen order.
+    references: string[];
+    // Distinct references that were not fetchable (not a plain Type/id); contained (#id) references are
+    // not counted because they cannot be fetched by design.
+    skipped: number;
+};
+
+// References from section[].entry[] (including nested sections). Absolute URLs and `/_history/n`
+// forms are normalized to `Type/id` first, the same way pairing normalizes them, so an original is not
+// silently left unfetched while its converted resource is matched to it.
+export function collectSectionReferences(composition: FhirResource): SectionReferences {
     const seen = new Set<string>();
+    const skipped = new Set<string>();
     const walk = (sections: unknown): void => {
         if (!Array.isArray(sections)) {
             return;
@@ -45,15 +61,21 @@ export function collectSectionReferences(composition: FhirResource): string[] {
         for (const section of sections) {
             for (const entry of Array.isArray(section?.entry) ? section.entry : []) {
                 const reference = entry?.reference;
-                if (typeof reference === 'string' && RELATIVE_REFERENCE.test(reference)) {
-                    seen.add(reference);
+                if (typeof reference !== 'string' || reference.startsWith('#')) {
+                    continue;
+                }
+                const normalized = normalizeReference(reference);
+                if (isFetchableReference(normalized)) {
+                    seen.add(normalized);
+                } else {
+                    skipped.add(reference);
                 }
             }
             walk(section?.section);
         }
     };
     walk(composition?.section);
-    return [...seen];
+    return { references: [...seen], skipped: skipped.size };
 }
 
 const OUTCOME_CODES_UNREADABLE = new Set(['forbidden', 'security', 'login', 'suppressed']);
@@ -267,6 +289,7 @@ export const NOT_COMPARED_REASON: Record<Exclude<OriginalStatus, 'ok'>, string> 
     unreadable: 'unreadable (no access)',
     'not-found': 'original not found',
     failed: 'fetch failed',
+    'not-loaded': 'original not loaded (over the page limit)',
 };
 
 export function comparePair(

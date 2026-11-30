@@ -28,7 +28,7 @@ Matching is by reference, not by position. The only exceptions are the two fallb
 
 `collectSectionReferences` walks `section[].entry[].reference`, including nested sections.
 
-- A reference that is already a plain `Type/id` is fetched, up to `MAX_ORIGINALS` (200). The rest are marked
+- A reference that is already a plain `Type/id` is fetched, up to `MAX_ORIGINALS`. The rest are marked
   "not loaded" rather than fetched.
 - Anything else (absolute URL, `/_history/n`, `$everything`, `$export` and similar paths) is skipped and counted in
   a notice. It is never normalized, because normalizing would silently fetch a different resource than the one

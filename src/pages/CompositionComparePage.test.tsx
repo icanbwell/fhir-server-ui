@@ -115,7 +115,7 @@ const respond = (originalResponse: { status: number; json: unknown }) =>
     );
 
 // Every card starts collapsed; open one by clicking its summary row.
-const openCard = async (title: string) => fireEvent.click(await screen.findByText(title));
+const openCard = async (title: string): Promise<boolean> => fireEvent.click(await screen.findByText(title));
 
 describe('CompositionComparePage', () => {
     beforeEach(() => {
@@ -401,7 +401,7 @@ describe('CompositionComparePage', () => {
 
         it('hides expected differences by default and shows them when asked', async () => {
             // The Composition row ("zebra stripes") is also in the converted resource, so this card has no converter
-            // suspects and starts collapsed.
+            // suspects. Only the new id and source link differ, and those are expected.
             respond({ status: 200, json: { resourceType: 'Condition', id: 'c1', code: { text: 'zebra stripes' } } });
             mapCompositionMock.mockReturnValue({
                 resources: [{ ...converted, code: { text: 'zebra stripes' } }],
@@ -409,14 +409,15 @@ describe('CompositionComparePage', () => {
             });
 
             renderPage();
+            await openCard('Condition/conv1');
 
             await waitFor(() => expect(screen.getByText('matches original')).toBeInTheDocument());
+            expect(screen.queryByText('Field differences (original vs converted)')).not.toBeInTheDocument();
 
             fireEvent.click(screen.getByRole('switch', { name: /show expected differences/i }));
 
             await waitFor(() => expect(screen.getByText('3 difference(s)')).toBeInTheDocument());
-            // The card keeps the open/closed state the user left it in; flipping the switch must not reset it.
-            expect(screen.queryByText('Field differences (original vs converted)')).not.toBeInTheDocument();
+            expect(screen.getByText('Field differences (original vs converted)')).toBeInTheDocument();
             expect(screen.queryByText('matches original')).not.toBeInTheDocument();
         });
 

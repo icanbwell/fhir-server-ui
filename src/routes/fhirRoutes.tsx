@@ -16,9 +16,16 @@ const DocumentViewerPage = lazy(() => import('../pages/DocumentViewerPage'));
 const UploadDocumentPage = lazy(() => import('../pages/UploadDocumentPage'));
 const APIConsolePage = lazy(() => import('../pages/APIConsolePage'));
 const BaileyAIPage = lazy(() => import('../pages/BaileyAIPage'));
+// Lazy so the converter package is only downloaded when this page is opened.
+const CompositionComparePage = lazy(() => import('../pages/CompositionComparePage'));
 
 export default [
     <Route key="apiConsole" path="/api-console" element={<APIConsolePage />} />,
+    <Route
+        key="compositionCompare"
+        path="/composition-compare/4_0_0/Composition/:id"
+        element={<CompositionComparePage />}
+    />,
     ...(baileyEnabled ? [<Route key="bailey" path="/bailey" element={<BaileyAIPage />} />] : []),
     <Route key="about" path="/about" element={<AboutPage />} />,
     <Route key="patientTimeline" path="/patientTimeline" element={<PatientTimeline />} />,

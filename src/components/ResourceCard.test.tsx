@@ -70,3 +70,27 @@ describe('ResourceCard upload document link', () => {
         expect(screen.queryByRole('link', { name: /upload document/i })).not.toBeInTheDocument();
     });
 });
+
+describe('ResourceCard compare converted link', () => {
+    const renderCard = (type: string) =>
+        render(
+            <MemoryRouter>
+                <ResourceCard index={0} resource={resource(type, 'comp-1')} expanded={false} />
+            </MemoryRouter>
+        );
+
+    it('links a Composition to the compare page', () => {
+        renderCard('Composition');
+
+        expect(screen.getByRole('link', { name: /compare converted/i })).toHaveAttribute(
+            'href',
+            '/composition-compare/4_0_0/Composition/comp-1'
+        );
+    });
+
+    it('does not show the compare link for other resource types', () => {
+        renderCard('Condition');
+
+        expect(screen.queryByRole('link', { name: /compare converted/i })).not.toBeInTheDocument();
+    });
+});

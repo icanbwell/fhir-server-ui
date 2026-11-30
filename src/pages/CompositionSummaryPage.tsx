@@ -11,6 +11,7 @@ import LastRequestContext from '../context/LastRequestContext';
 import BaseApi from '../api/baseApi';
 import { TComposition } from '../types/resources/Composition';
 import { appendFormatJson } from '../utils/url.utils';
+import { compositionComparePath } from '../utils/compositionComparePath';
 import { useStreamProgress } from '../hooks/useStreamProgress';
 import StreamProgressIndicator from '../components/StreamProgressIndicator';
 
@@ -126,7 +127,11 @@ const CompositionSummaryPage: React.FC = () => {
                     </>
                 )}
                 {!isLoading && !errorMessage && resource && (
-                    <CompositionSummary resource={resource} rawJsonHref={appendFormatJson(relativeUrl)} />
+                    <CompositionSummary
+                        resource={resource}
+                        rawJsonHref={appendFormatJson(relativeUrl)}
+                        compareHref={id ? compositionComparePath(id) : undefined}
+                    />
                 )}
             </Box>
             <Footer />

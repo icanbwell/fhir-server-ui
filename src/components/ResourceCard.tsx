@@ -10,6 +10,7 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import DescriptionIcon from '@mui/icons-material/Description';
 import EditIcon from '@mui/icons-material/Edit';
 import { IdentifierSystem } from '../utils/identifierSystem';
+import { compositionComparePath } from '../utils/compositionComparePath';
 import { TEncounter } from '../types/resources/Encounter';
 
 type TResourceCardProps = {
@@ -78,6 +79,13 @@ const getCompositionSummaryLink = ({ uuid }: { uuid?: string }) =>
         to: `/composition-summary/4_0_0/Composition/${uuid}`,
         label: 'Composition View',
         tooltip: 'View Composition Summary',
+    });
+
+const getCompositionCompareLink = ({ uuid }: { uuid?: string }) =>
+    getResourceLinkAction({
+        to: compositionComparePath(String(uuid)),
+        label: 'Compare converted',
+        tooltip: 'Compare converted resources with the originals',
     });
 
 const getCompositionIndexLink = ({ resource, uuid }: TGetIPSLinkProps) =>
@@ -237,8 +245,12 @@ const ResourceCard = ({
                                 subjectReference: (resource as TEncounter).subject?.reference?.toString(),
                             })}
                         {resource.resourceType &&
-                            compositionSummaryResourceTypes.includes(resource.resourceType.toString()) &&
-                            getCompositionSummaryLink({ uuid: uuid?.toString() })}
+                            compositionSummaryResourceTypes.includes(resource.resourceType.toString()) && (
+                                <>
+                                    {getCompositionSummaryLink({ uuid: uuid?.toString() })}
+                                    {getCompositionCompareLink({ uuid: uuid?.toString() })}
+                                </>
+                            )}
                         <Button>{open ? 'Close' : 'Open'}</Button>
                     </Box>
                 }

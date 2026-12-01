@@ -1771,10 +1771,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@icanbwell/fhir-composition-converter@npm:^0.1.2":
-  version: 0.1.2
-  resolution: "@icanbwell/fhir-composition-converter@npm:0.1.2"
-  checksum: 10c0/583978a9e7899c4172d5bdf87c838517eec5a0605faf06509b6c4059ade4d962e08ed82e0d8900f133dbee6e6632a9553b4342fc132d870dbadc23b45476063f
+"@icanbwell/fhir-composition-converter@npm:^0.1.3":
+  version: 0.1.3
+  resolution: "@icanbwell/fhir-composition-converter@npm:0.1.3"
+  peerDependencies:
+    react: ^19.0.0
+  peerDependenciesMeta:
+    react:
+      optional: true
+  checksum: 10c0/cf0ca62dba7b2b257523b786f87370ce21dffcf96bc9abbe61b12deb53316b0fa00b47ffd091a4014baa467d0c14a396cce71b83b6112da8efd82927bab7618f
   languageName: node
   linkType: hard
 
@@ -5536,7 +5541,7 @@ __metadata:
     "@fontsource/open-sans": "npm:^5.3.0"
     "@fontsource/quicksand": "npm:^5.3.0"
     "@icanbwell/baileyai-chat-ui": "npm:^1.6.0"
-    "@icanbwell/fhir-composition-converter": "npm:^0.1.2"
+    "@icanbwell/fhir-composition-converter": "npm:^0.1.3"
     "@mui/icons-material": "npm:^9.0.1"
     "@mui/material": "npm:^9.0.1"
     "@mui/x-date-pickers": "npm:^9.3.0"

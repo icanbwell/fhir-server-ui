@@ -4,7 +4,17 @@
 // GET requests only. Nothing fetched is logged or persisted.
 import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router';
-import { Alert, Box, FormControlLabel, Switch, Typography, useTheme } from '@mui/material';
+import {
+    Accordion,
+    AccordionDetails,
+    AccordionSummary,
+    Alert,
+    Box,
+    FormControlLabel,
+    Switch,
+    Typography,
+    useTheme,
+} from '@mui/material';
 import {
     buildPairView,
     checkPair,
@@ -23,6 +33,8 @@ import '@icanbwell/fhir-composition-converter/react/styles.css';
 import { convertComposition } from '../adapters/compositionConverter';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
+import CompositionSummary from '../components/CompositionSummary';
+import { TComposition } from '../types/resources/Composition';
 import EnvironmentContext from '../context/EnvironmentContext';
 import UserContext from '../context/UserContext';
 import LastRequestContext from '../context/LastRequestContext';
@@ -60,7 +72,8 @@ const CompositionComparePage: React.FC = () => {
     );
 
     useEffect(() => {
-        if (!id) {
+        // A dot-only id is not a Composition id, and a URL with it would resolve to a different path.
+        if (!id || /^\.+$/.test(id)) {
             return;
         }
         document.title = `Composition/${id} compare`;
@@ -153,24 +166,32 @@ const CompositionComparePage: React.FC = () => {
     // Mapping, pairing and the cross-checks are all analysis of server data: a failure in any of them becomes
     // the page's own error, never a crash to the router error screen. A mapper exception is passed to the view
     // as `mapperError`; any other failure shows the error class only, since a message could echo values.
-    const { data, analysisError } = useMemo(() => {
+    const mapping = useMemo(() => {
         if (!loaded) {
+            return null;
+        }
+        try {
+            return {
+                mapped: convertComposition(
+                    loaded.composition,
+                    loaded.originals.flatMap((original) => (original.resource ? [original.resource] : []))
+                ),
+                mapperError: undefined,
+            };
+        } catch (error) {
+            // Error class only: a message could echo values from the data being converted.
+            return { mapped: undefined, mapperError: error instanceof Error ? error.name : 'Error' };
+        }
+    }, [loaded]);
+
+    const { data, analysisError } = useMemo(() => {
+        if (!loaded || !mapping) {
             return { data: null, analysisError: null };
         }
         const { composition, references, originals } = loaded;
         try {
-            let mapped: ReturnType<typeof convertComposition> | undefined;
-            let mapperError: string | undefined;
-            try {
-                mapped = convertComposition(
-                    composition,
-                    originals.flatMap((original) => (original.resource ? [original.resource] : []))
-                );
-            } catch (error) {
-                mapperError = error instanceof Error ? `${error.name}: ${error.message}` : 'Mapper failed';
-            }
             const { pairs, unpairedOriginals } = pairAll({
-                converted: mapped?.resources ?? [],
+                converted: mapping.mapped?.resources ?? [],
                 originals,
                 listed: new Set(collectReferences(composition)),
                 showExpected,
@@ -180,8 +201,8 @@ const CompositionComparePage: React.FC = () => {
                 pairs,
                 // An original that was never requested is not evidence the mapper dropped it.
                 unpairedOriginals: unpairedOriginals.filter((original) => original.status !== 'not-loaded'),
-                report: mapped?.report,
-                mapperError,
+                report: mapping.mapped?.report,
+                mapperError: mapping.mapperError,
                 skipped: references.skipped,
                 notLoaded: references.notLoaded,
                 unauthorized: originals.filter((original) => original.status === 'unauthorized').length,
@@ -199,7 +220,7 @@ const CompositionComparePage: React.FC = () => {
         } catch (error) {
             return { data: null, analysisError: error instanceof Error ? error.name : 'Error' };
         }
-    }, [loaded, showExpected]);
+    }, [loaded, mapping, showExpected]);
 
     return (
         <Box sx={{ width: '100%', minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
@@ -213,8 +234,19 @@ const CompositionComparePage: React.FC = () => {
                 {errorMessage && <Alert severity="error">{errorMessage}</Alert>}
                 {analysisError && (
                     <Alert severity="error" sx={{ mb: 2 }}>
-                        Could not analyse this Composition ({analysisError}).
+                        Could not analyse this Composition ({analysisError}). The raw Composition is still readable
+                        below.
                     </Alert>
+                )}
+                {analysisError && loaded && (
+                    <Accordion disableGutters defaultExpanded>
+                        <AccordionSummary>
+                            <Typography>The whole Composition</Typography>
+                        </AccordionSummary>
+                        <AccordionDetails>
+                            <CompositionSummary resource={loaded.composition as TComposition} />
+                        </AccordionDetails>
+                    </Accordion>
                 )}
                 {data && (
                     <>

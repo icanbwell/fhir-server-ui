@@ -20,7 +20,7 @@ export function toOriginalResult(
     const body = json as Record<string, any> | null | undefined;
     const isOutcome = body?.resourceType === 'OperationOutcome';
     const codes: unknown[] = isOutcome
-        ? (Array.isArray(body?.issue) ? body.issue : []).map((issue: any) => issue?.code)
+        ? (Array.isArray(body?.issue) ? body.issue : []).map((issue: { code?: unknown } | null) => issue?.code)
         : [];
     const failure = (status: OriginalResult['status']): OriginalResult => ({
         reference,

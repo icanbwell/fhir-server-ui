@@ -12,6 +12,8 @@ describe('toOriginalResult', () => {
         ['410', 410, null, 'not-found'],
         ['not-found outcome', 200, outcome('not-found'), 'not-found'],
         ['500', 500, null, 'failed'],
+        ['429', 429, null, 'failed'],
+        ['408', 408, null, 'failed'],
         ['no response', undefined, null, 'failed'],
         ['200 outcome', 200, outcome('informational'), 'failed'],
         ['200 other type', 200, { resourceType: 'Observation', id: 'c1' }, 'failed'],

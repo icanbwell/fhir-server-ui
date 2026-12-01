@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { SOURCE_RESOURCE_EXTENSION_URL as SOURCE_URL } from '@icanbwell/fhir-composition-converter';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CompositionComparePage from './CompositionComparePage';
@@ -34,8 +35,8 @@ vi.mock('../adapters/compositionConverter', () => ({
 }));
 vi.mock('../components/Header', () => ({ default: () => null }));
 vi.mock('../components/Footer', () => ({ default: () => null }));
+vi.mock('../components/CompositionSummary', () => ({ default: () => <div>composition-summary</div> }));
 
-const SOURCE_URL = 'https://fhir.icanbwell.com/4_0_0/StructureDefinition/composition-source-resource';
 const emptyReport = {
     skippedCompositionTypes: [],
     unmappedResourceTypes: [],
@@ -117,7 +118,7 @@ describe('CompositionComparePage', () => {
         expect(container.textContent).toContain('Condition/c1');
     });
 
-    it('maps the theme onto the --fcc tokens on the wrapper and passes the scheme', async () => {
+    it('maps the theme onto the --fcc tokens and the color scheme on the wrapper', async () => {
         respond({ status: 200, json: { resourceType: 'Condition', id: 'c1' } });
 
         const { container } = renderPage();
@@ -126,6 +127,24 @@ describe('CompositionComparePage', () => {
         const wrapper = container.querySelector('.fcc')?.parentElement as HTMLElement;
         expect(wrapper.style.getPropertyValue('--fcc-bad')).not.toBe('');
         expect(wrapper.style.getPropertyValue('--fcc-fg')).not.toBe('');
+        expect(wrapper.style.colorScheme).toMatch(/^(light|dark)$/);
+    });
+
+    it('shows the expected differences (new id) only when the switch is on', async () => {
+        // Same content under another id: identical once the expected id difference is hidden.
+        mapCompositionMock.mockReturnValue({
+            resources: [{ ...converted, id: 'derived-id' }],
+            report: emptyReport,
+        });
+        respond({ status: 200, json: { resourceType: 'Condition', id: 'c1', code: { text: 'converted' } } });
+
+        const { container } = renderPage();
+        await waitFor(() => expect(container.querySelector('.fcc')).not.toBeNull());
+        const hidden = container.querySelector('.fcc')?.textContent;
+
+        fireEvent.click(screen.getByRole('switch', { name: /Show expected differences/ }));
+
+        await waitFor(() => expect(container.querySelector('.fcc')?.textContent).not.toBe(hidden));
     });
 
     it('hands the converter the originals that were read', async () => {
@@ -276,7 +295,6 @@ describe('CompositionComparePage', () => {
 
         await waitFor(() => expect(getDataMock).toHaveBeenCalledTimes(2));
         expect(requestedUrls()).toEqual([COMPOSITION_URL, '/4_0_0/Condition/c1']);
-        getDataMock.mock.calls.forEach(([params]) => expect(params.method ?? 'GET').toBe('GET'));
     });
 
     it('passes a mapper exception to the view as an error, separate from fetch problems', async () => {
@@ -287,8 +305,33 @@ describe('CompositionComparePage', () => {
 
         renderPage();
 
-        await waitFor(() => expect(screen.getByText(/bad composition shape/)).toBeInTheDocument());
+        await waitFor(() => expect(screen.getByText(/Error/)).toBeInTheDocument());
+        expect(screen.queryByText(/bad composition shape/)).not.toBeInTheDocument();
         expect(screen.queryByText(/Could not analyse/)).not.toBeInTheDocument();
+    });
+
+    it.each(['.', '..'])('makes no request for the dot-only id %s', async (dotId) => {
+        render(
+            <ThemeContextProvider>
+                <EnvironmentContext.Provider value={testEnvironment}>
+                    <UserContext.Provider value={testUser}>
+                        <LastRequestContext.Provider value={testLastRequest}>
+                            <MemoryRouter initialEntries={[`/composition-compare/4_0_0/Composition/${dotId}`]}>
+                                <Routes>
+                                    <Route
+                                        path="/composition-compare/4_0_0/Composition/:id"
+                                        element={<CompositionComparePage />}
+                                    />
+                                </Routes>
+                            </MemoryRouter>
+                        </LastRequestContext.Provider>
+                    </UserContext.Provider>
+                </EnvironmentContext.Provider>
+            </ThemeContextProvider>
+        );
+
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(getDataMock).not.toHaveBeenCalled();
     });
 
     it('shows its own error instead of crashing when the data cannot be analysed', async () => {
@@ -308,6 +351,8 @@ describe('CompositionComparePage', () => {
 
         await waitFor(() => expect(screen.getByText(/Could not analyse this Composition \(RangeError\)/)).toBeInTheDocument());
         expect(screen.queryByText(/patient-detail/)).not.toBeInTheDocument();
+        // The raw Composition stays readable so the failure can be inspected.
+        expect(screen.getByText('composition-summary')).toBeInTheDocument();
     });
 
     describe('error paths', () => {

@@ -13,9 +13,12 @@ describe('compareTokens', () => {
         expect(style.colorScheme).toBe(mode);
     });
 
-    it('takes colours from the theme palette', () => {
-        const theme = createTheme({ palette: { error: { main: '#123456' } } });
+    it.each([
+        ['light', '#222222'],
+        ['dark', '#111111'],
+    ] as const)('uses the readable shade of a status colour as text in %s mode', (mode, expected) => {
+        const theme = createTheme({ palette: { mode, error: { main: '#111111', dark: '#222222' } } });
 
-        expect((compareTokens(theme) as Record<string, string>)['--fcc-bad']).toBe('#123456');
+        expect((compareTokens(theme) as Record<string, string>)['--fcc-bad']).toBe(expected);
     });
 });

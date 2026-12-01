@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import {
+    CompositionResourceMapper,
+    SOURCE_RESOURCE_EXTENSION_URL,
+} from '@icanbwell/fhir-composition-converter';
 import { convertComposition } from './compositionConverter';
 
 const composition = (typeCode: string) => ({
@@ -19,11 +23,26 @@ describe('converter contract', () => {
         Object.values(result.report).forEach((list) => expect(Array.isArray(list)).toBe(true));
     });
 
-    it('accepts originals', () => {
-        const result = convertComposition(composition('no-such-summary-type'), [
-            { resourceType: 'Condition', id: 'synthetic-condition' },
-        ]);
+    it('hands the originals to the converter', () => {
+        const spy = vi.spyOn(CompositionResourceMapper.prototype, 'mapComposition');
+        const originals = [{ resourceType: 'Condition', id: 'synthetic-condition' }];
 
-        expect(result.resources).toEqual([]);
+        convertComposition(composition('no-such-summary-type'), originals);
+
+        expect(spy).toHaveBeenCalledWith(expect.anything(), { originals });
+        spy.mockRestore();
+    });
+
+    it('passes no originals when none are given', () => {
+        const spy = vi.spyOn(CompositionResourceMapper.prototype, 'mapComposition');
+
+        convertComposition(composition('no-such-summary-type'));
+
+        expect(spy).toHaveBeenCalledWith(expect.anything(), { originals: [] });
+        spy.mockRestore();
+    });
+
+    it('exposes the source-link extension URL the page tests rely on', () => {
+        expect(SOURCE_RESOURCE_EXTENSION_URL).toMatch(/composition-source-resource$/);
     });
 });

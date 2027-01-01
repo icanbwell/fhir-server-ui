@@ -7,13 +7,15 @@ type TReverseReferenceLinkProps = {
     target: string;
     property: string;
     resolvedId: string;
+    // Link text; defaults to the target resource type.
+    label?: string;
     // When set, the link searches by the client_person_id extension instead of `property`.
     clientPersonId?: string;
 };
 
 const CLIENT_PERSON_ID_SYSTEM = 'https://icanbwell.com/codes/client_person_id';
 
-function ReverseReferenceLink({ target, property, resolvedId, clientPersonId }: TReverseReferenceLinkProps) {
+function ReverseReferenceLink({ target, property, resolvedId, clientPersonId, label }: TReverseReferenceLinkProps) {
     // Subscription and SubscriptionStatus carry no patient reference; they are found through
     // the client_person_id extension, and open in the excel view. The `|` stays literal.
     // The count query takes the raw token: FhirApi.getUrl encodes it via searchParams.append,
@@ -39,7 +41,7 @@ function ReverseReferenceLink({ target, property, resolvedId, clientPersonId }: 
             rel="noopener noreferrer"
             sx={resourceLinkSx}
         >
-            <Typography>{target}</Typography>
+            <Typography>{label ?? target}</Typography>
             {isLoading && <CircularProgress size={14} aria-label="Loading count" />}
             {!isLoading && !error && count !== null && (
                 <Typography color="primary" sx={{ textDecoration: 'none' }}>

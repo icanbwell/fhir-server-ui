@@ -291,7 +291,13 @@ const Patient = ({ resource }: { resource: TPatient }): React.ReactElement => {
                 name="AuditEvent"
                 id={uuid}
                 resourceType={resource.resourceType}
-                reverseReferences={[{'target': 'AuditEvent', 'property': 'patient'}]}
+                reverseReferences={[{'target': 'AuditEvent', 'property': 'entity'}]}
+            />
+            <Partials.ReverseReference
+                name="AuditEvent (as agent)"
+                id={uuid}
+                resourceType={resource.resourceType}
+                reverseReferences={[{'target': 'AuditEvent', 'property': 'agent', 'label': 'AuditEvent (as agent)'}]}
             />
             <Partials.ReverseReference
                 name="CareTeam"

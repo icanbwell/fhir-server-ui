@@ -35,4 +35,21 @@ describe('ReverseReference links', () => {
             expect.objectContaining({ resourceType: target, queryParameters: [expectedCountQuery] })
         );
     });
+
+    it.each([
+        ['entity', 'AuditEvent', '/4_0_0/AuditEvent?entity=Patient/person-1', 'AuditEvent'],
+        ['agent', 'AuditEvent', '/4_0_0/AuditEvent?agent=Patient/person-1', 'AuditEvent (as agent)'],
+    ])('Patient AuditEvent link by %s uses that search parameter and the right label', (property, target, expectedHref, label) => {
+        render(
+            <ReverseReference
+                id="person-1"
+                resourceType="Patient"
+                reverseReferences={[{ target, property, ...(property === 'agent' ? { label } : {}) }]}
+            />
+        );
+
+        const link = screen.getByRole('link');
+        expect(link).toHaveAttribute('href', expectedHref);
+        expect(link).toHaveTextContent(label);
+    });
 });

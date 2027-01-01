@@ -54,10 +54,8 @@ import { CrossCheck, crossCheck, extractRows } from '../utils/compositionCrossCh
 
 const FETCH_CONCURRENCY = 5;
 // Most originals fetched for one Composition. A summary Composition can list thousands of entries; each is a
-// separate GET, so the rest are marked "not loaded" instead of fetched. Cards beyond this many auto-expanded
-// ones stay collapsed so the DOM stays small.
+// separate GET, so the rest are marked "not loaded" instead of fetched.
 const MAX_ORIGINALS = 200;
-const MAX_AUTO_EXPANDED = 20;
 // A request that has not answered by then is reported as failed instead of leaving the page on "Loading…".
 const REQUEST_TIMEOUT_MS = 30_000;
 // How many not-fetched references the notices list by name.
@@ -160,12 +158,7 @@ const MapperReport = ({ report }: { report: ConversionReport }) => (
         {REPORT_SECTIONS.map(({ key, label, meaning }) => {
             const items = (report[key] as unknown[] | undefined) ?? [];
             return (
-                <Accordion
-                    key={key}
-                    disabled={items.length === 0}
-                    disableGutters
-                    defaultExpanded={items.length > 0}
-                >
+                <Accordion key={key} disabled={items.length === 0} disableGutters>
                     <AccordionSummary>
                         <Typography sx={{ mr: 2 }}>{label}</Typography>
                         <Chip
@@ -804,12 +797,8 @@ const CompositionComparePage: React.FC = () => {
                             <Accordion
                                 key={`${pair.converted.resourceType}-${pair.converted.id ?? index}`}
                                 disableGutters
-                                // Anything that is not a clean match opens by default, up to a cap; details mount only
-                                // when opened so a large Composition does not render hundreds of JSON trees at once.
-                                defaultExpanded={
-                                    index < MAX_AUTO_EXPANDED &&
-                                    (verdict.kind !== 'identical' || suspectCount(check) > 0)
-                                }
+                                // Collapsed by default; details mount only when opened so a large Composition
+                                // does not render hundreds of JSON trees at once.
                                 slotProps={{ transition: { mountOnEnter: true, unmountOnExit: true } }}
                             >
                                 <AccordionSummary>

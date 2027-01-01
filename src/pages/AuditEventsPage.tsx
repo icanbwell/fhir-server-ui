@@ -161,7 +161,17 @@ const AuditEventsPage: React.FC = () => {
                     return;
                 }
 
-                if (status && status >= 400) {
+                if (!status) {
+                    // streamRequest reports a network/CORS failure as an undefined status with an
+                    // empty body rather than throwing.
+                    setErrorMessage(
+                        received.length > 0
+                            ? 'The connection dropped before the response completed; results may be incomplete.'
+                            : 'Could not reach the FHIR server.'
+                    );
+                    return;
+                }
+                if (status >= 400) {
                     setErrorMessage(
                         json?.issue?.[0]?.details?.text ??
                             json?.issue?.[0]?.diagnostics ??

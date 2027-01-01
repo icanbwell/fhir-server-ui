@@ -241,6 +241,15 @@ describe('AuditEventsPage', () => {
         expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     });
 
+    it('reports a failure to reach the server instead of "no audit events"', async () => {
+        getDataMock.mockResolvedValue({ status: undefined, json: undefined, incomplete: true });
+
+        renderPage('/audit-events');
+
+        expect(await screen.findByText('Could not reach the FHIR server.')).toBeInTheDocument();
+        expect(screen.queryByText(/No audit events/)).not.toBeInTheDocument();
+    });
+
     it('reports an interrupted stream as possibly incomplete', async () => {
         getDataMock.mockResolvedValue({ status: 200, json: bundle, incomplete: true });
 

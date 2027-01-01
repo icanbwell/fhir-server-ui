@@ -22,6 +22,7 @@ reverse_references = {
         {"reverseReferences": [{"target":'AllergyIntolerance', "property":'patient'}], "name": "AllergyIntolerance" },
         {"reverseReferences": [{"target":'Appointment', "property":'patient'}], "name": "Appointment" },
         {"reverseReferences": [{"target":'AuditEvent', "property":'entity'}], "name": "AuditEvent" },
+        {"reverseReferences": [{"target":'AuditEvent', "property":'agent', "label":'AuditEvent (as agent)'}], "name": "AuditEvent (as agent)" },
         {"reverseReferences": [{"target":'CareTeam', "property":'patient'}], "name": "CareTeam" },
         {"reverseReferences": [{"target":'Condition', "property":'patient'}], "name": "Condition" },
         {"reverseReferences": [{"target":'Consent', "property":'patient'}], "name": "Consent" },

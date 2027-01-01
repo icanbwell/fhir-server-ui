@@ -225,7 +225,6 @@ const AuditEventsPage: React.FC = () => {
                         value={draftStart}
                         onChange={setDraftStart}
                         maxDate={draftEnd ?? undefined}
-                        disableFuture
                         slotProps={{ textField: { size: 'small' } }}
                     />
                     <DatePicker
@@ -233,7 +232,6 @@ const AuditEventsPage: React.FC = () => {
                         value={draftEnd}
                         onChange={setDraftEnd}
                         minDate={draftStart ?? undefined}
-                        disableFuture
                         slotProps={{ textField: { size: 'small' } }}
                     />
                     <Button variant="contained" onClick={applyRange} disabled={Boolean(draftError) || loading}>

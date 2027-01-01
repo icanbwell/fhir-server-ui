@@ -18,10 +18,12 @@ export interface AuditEventRange {
     end: dayjs.Dayjs;
 }
 
-export const getDefaultAuditEventRange = (now: dayjs.Dayjs = dayjs()): AuditEventRange => ({
-    start: now.subtract(DEFAULT_AUDIT_EVENT_RANGE_DAYS, 'day').startOf('day'),
-    end: now.startOf('day'),
-});
+// The server reads date-only bounds as UTC days, so "today" is the current UTC date, not the
+// browser's local date (they differ for several hours a day).
+export const getDefaultAuditEventRange = (now: Date = new Date()): AuditEventRange => {
+    const today = dayjs(now.toISOString().slice(0, 10), AUDIT_EVENT_DATE_FORMAT);
+    return { start: today.subtract(DEFAULT_AUDIT_EVENT_RANGE_DAYS, 'day'), end: today };
+};
 
 /**
  * Returns a user-facing error for an unusable range, or undefined when the range is valid.

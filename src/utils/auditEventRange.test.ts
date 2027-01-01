@@ -11,11 +11,16 @@ import {
 const day = (value: string) => dayjs(value);
 
 describe('getDefaultAuditEventRange', () => {
-    it('spans the last 7 calendar days ending today', () => {
-        const { start, end } = getDefaultAuditEventRange(dayjs('2027-01-01T15:30:00'));
+    it.each([
+        ['mid-day UTC', '2027-01-01T15:30:00Z', '2026-12-25', '2027-01-01'],
+        // 19:00 in a US timezone is already the next day in UTC; the default follows UTC.
+        ['late evening in the US (next day in UTC)', '2027-01-02T03:00:00Z', '2026-12-26', '2027-01-02'],
+        ['just after UTC midnight', '2027-01-01T00:00:01Z', '2026-12-25', '2027-01-01'],
+    ])('spans the last 7 UTC days ending today: %s', (_name, now, expectedStart, expectedEnd) => {
+        const { start, end } = getDefaultAuditEventRange(new Date(now));
 
-        expect(start.format('YYYY-MM-DD')).toBe('2026-12-25');
-        expect(end.format('YYYY-MM-DD')).toBe('2027-01-01');
+        expect(start.format('YYYY-MM-DD')).toBe(expectedStart);
+        expect(end.format('YYYY-MM-DD')).toBe(expectedEnd);
     });
 });
 

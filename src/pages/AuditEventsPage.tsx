@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router';
 import {
     Alert,
@@ -24,9 +24,10 @@ import UserContext from '../context/UserContext';
 import LastRequestContext from '../context/LastRequestContext';
 import FhirApi from '../api/fhirApi';
 import { useStreamProgress } from '../hooks/useStreamProgress';
+import { IdentifierSystem } from '../utils/identifierSystem';
 import { createBundleEntryParser } from '../utils/incrementalBundleParser';
 import {
-    AUDIT_EVENT_PAGE_SIZE,
+    AUDIT_EVENT_DATE_FORMAT as DATE_FORMAT,
     AuditEventRange,
     buildAuditEventQueryParameters,
     getDefaultAuditEventRange,
@@ -34,16 +35,12 @@ import {
     validateAuditEventRange,
 } from '../utils/auditEventRange';
 
-const DATE_FORMAT = 'YYYY-MM-DD';
-
 const rangeFromSearchParams = (params: URLSearchParams): AuditEventRange => {
-    const fallback = getDefaultAuditEventRange();
     const start = dayjs(params.get('start') ?? '', DATE_FORMAT, true);
     const end = dayjs(params.get('end') ?? '', DATE_FORMAT, true);
-    return {
-        start: start.isValid() ? start : fallback.start,
-        end: end.isValid() ? end : fallback.end,
-    };
+    // Use the URL's range only when both ends are valid; a lone valid end would otherwise be
+    // paired with a default the user never chose.
+    return start.isValid() && end.isValid() ? { start, end } : getDefaultAuditEventRange();
 };
 
 const referenceOf = (value: any): string => value?.reference ?? value?._uuid ?? '';
@@ -79,7 +76,8 @@ const AuditEventsPage: React.FC = () => {
     const [errorMessage, setErrorMessage] = useState<string | undefined>();
     const [hasMore, setHasMore] = useState(false);
     const [incomplete, setIncomplete] = useState(false);
-    const abortRef = useRef<AbortController | null>(null);
+    // Bumped by every Search click so searching the same dates again retries after a failure.
+    const [reloadKey, setReloadKey] = useState(0);
 
     const draftError = validateAuditEventRange({ start: draftStart, end: draftEnd });
     const appliedError = validateAuditEventRange(appliedRange);
@@ -88,19 +86,29 @@ const AuditEventsPage: React.FC = () => {
         document.title = 'Audit Events';
     }, []);
 
+    // Keep the pickers in step with the URL when it changes by browser Back/Forward.
+    useEffect(() => {
+        setDraftStart(dayjs(appliedStart, DATE_FORMAT));
+        setDraftEnd(dayjs(appliedEnd, DATE_FORMAT));
+    }, [appliedStart, appliedEnd]);
+
     useEffect(() => {
         if (!fhirUrl) {
             return;
         }
         if (appliedError) {
+            // A request aborted by this effect's cleanup skips its own reset, so clear the
+            // loading state here or an invalid range reached mid-search would spin forever.
             setErrorMessage(appliedError);
             setEvents([]);
+            setLoading(false);
+            finishProgress();
+            setIncomplete(false);
+            setHasMore(false);
             return;
         }
 
         const controller = new AbortController();
-        abortRef.current?.abort();
-        abortRef.current = controller;
 
         const run = async () => {
             setLoading(true);
@@ -165,10 +173,7 @@ const AuditEventsPage: React.FC = () => {
                     ? json.entry.map((entry: any) => entry.resource).filter(Boolean)
                     : received;
                 setEvents(entries);
-                setHasMore(
-                    Boolean(json?.link?.some((link: any) => link.relation === 'next')) ||
-                        entries.length >= AUDIT_EVENT_PAGE_SIZE
-                );
+                setHasMore(Boolean(json?.link?.some((link: any) => link.relation === 'next')));
                 setIncomplete(Boolean(wasIncomplete));
             } catch (error) {
                 if (!controller.signal.aborted) {
@@ -187,14 +192,15 @@ const AuditEventsPage: React.FC = () => {
         // startProgress/onProgress/finishProgress are stable useCallbacks; the rest re-run the
         // search only when the applied range or environment changes.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [fhirUrl, appliedStart, appliedEnd]);
+    }, [fhirUrl, appliedStart, appliedEnd, reloadKey]);
 
-    const applyRange = useCallback(() => {
+    const applyRange = () => {
         if (draftError || !draftStart || !draftEnd) {
             return;
         }
         setSearchParams({ start: draftStart.format(DATE_FORMAT), end: draftEnd.format(DATE_FORMAT) });
-    }, [draftError, draftStart, draftEnd, setSearchParams]);
+        setReloadKey((key) => key + 1);
+    };
 
     return (
         <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
@@ -232,7 +238,7 @@ const AuditEventsPage: React.FC = () => {
                 {!draftError && (
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2 }}>
                         Showing {appliedStart} to {appliedEnd} (up to {MAX_AUDIT_EVENT_RANGE_DAYS + 1} days).
-                        Results stream in as they arrive; a wide range can take a while.
+                        Dates are whole UTC days, inclusive. Results stream in as they arrive; a wide range can take a while.
                     </Typography>
                 )}
                 <StreamProgressIndicator progress={progress} loading={loading} />
@@ -270,7 +276,8 @@ const AuditEventsPage: React.FC = () => {
                             <TableBody>
                                 {events.map((event, index) => {
                                     const uuid =
-                                        event?.meta?.tag?.find((tag: any) => tag?.code)?.code ?? event?.id;
+                                        event?.meta?.tag?.find((tag: any) => tag?.system === IdentifierSystem.uuid)
+                                            ?.code ?? event?.id;
                                     const recorded = String(event?.recorded ?? '');
                                     return (
                                         <TableRow key={`${event?.id ?? 'event'}-${index}`} hover>
@@ -278,7 +285,7 @@ const AuditEventsPage: React.FC = () => {
                                                 {event?.id ? (
                                                     <Link
                                                         component={RouterLink}
-                                                        to={`/4_0_0/AuditEvent/${uuid}?date=ge${recorded}&date=le${recorded}`}
+                                                        to={`/4_0_0/AuditEvent/${encodeURIComponent(String(uuid))}?date=ge${encodeURIComponent(recorded)}&date=le${encodeURIComponent(recorded)}`}
                                                     >
                                                         {recorded}
                                                     </Link>

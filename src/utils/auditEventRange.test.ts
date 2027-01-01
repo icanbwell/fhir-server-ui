@@ -23,8 +23,8 @@ describe('validateAuditEventRange', () => {
     it.each([
         ['same day', '2027-01-01', '2027-01-01', undefined],
         ['7 days', '2026-12-25', '2027-01-01', undefined],
-        ['the maximum span', '2026-12-03', '2027-01-01', undefined],
-        ['one day over the maximum', '2026-12-02', '2027-01-01', `The range can be at most ${MAX_AUDIT_EVENT_RANGE_DAYS} days.`],
+        ['the maximum span', '2026-12-04', '2027-01-01', undefined],
+        ['one day over the maximum', '2026-12-03', '2027-01-01', `The range can be at most ${MAX_AUDIT_EVENT_RANGE_DAYS} days.`],
         ['end before start', '2027-01-02', '2027-01-01', 'The start date must be on or before the end date.'],
     ])('%s', (_name, start, end, expected) => {
         expect(validateAuditEventRange({ start: day(start), end: day(end) })).toBe(expected);
@@ -39,11 +39,23 @@ describe('validateAuditEventRange', () => {
     });
 });
 
+describe('the widest selectable range', () => {
+    it('stays under the server limit of 30 days between the bounds actually sent', () => {
+        const start = day('2026-12-04');
+        const end = day('2027-01-01');
+        expect(validateAuditEventRange({ start, end })).toBeUndefined();
+
+        const [lower, upper] = buildAuditEventQueryParameters({ start, end });
+        const sentDays = day(upper.slice('date=le'.length)).diff(day(lower.slice('date=ge'.length)), 'day');
+        expect(sentDays).toBeLessThan(30);
+    });
+});
+
 describe('buildAuditEventQueryParameters', () => {
-    it('sends an inclusive two-sided date range and a page size', () => {
+    it('sends the day after the end date so the whole last day is included, plus a page size', () => {
         expect(buildAuditEventQueryParameters({ start: day('2026-12-25'), end: day('2027-01-01') })).toEqual([
             'date=ge2026-12-25',
-            'date=le2027-01-01',
+            'date=le2027-01-02',
             `_count=${AUDIT_EVENT_PAGE_SIZE}`,
         ]);
     });

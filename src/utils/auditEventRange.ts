@@ -1,11 +1,17 @@
 import dayjs from 'dayjs';
 
 // The FHIR server rejects an AuditEvent search whose `date` bounds are AUDIT_EVENT_MAX_RANGE_PERIOD
-// days or more apart (default 30; strictly "difference >= max" is an error), so the widest
-// selectable span is one day less.
-export const MAX_AUDIT_EVENT_RANGE_DAYS = 29;
+// days or more apart (default 30; "difference >= max" is an error). This mirrors that default, so
+// it drifts if the server setting is changed.
+//
+// A date-only `le` bound is read by the server as midnight at the START of that day (UTC), which
+// would drop the whole last selected day. The end date is therefore sent as the following day, so
+// the bounds sent are one day wider than the selection: the widest selectable span (end - start)
+// is two days less than the server limit.
+export const MAX_AUDIT_EVENT_RANGE_DAYS = 28;
 export const DEFAULT_AUDIT_EVENT_RANGE_DAYS = 7;
 export const AUDIT_EVENT_PAGE_SIZE = 200;
+export const AUDIT_EVENT_DATE_FORMAT = 'YYYY-MM-DD';
 
 export interface AuditEventRange {
     start: dayjs.Dayjs;
@@ -38,8 +44,12 @@ export const validateAuditEventRange = ({ start, end }: {
     return undefined;
 };
 
-export const buildAuditEventQueryParameters = ({ start, end }: AuditEventRange): string[] => [
-    `date=ge${start.format('YYYY-MM-DD')}`,
-    `date=le${end.format('YYYY-MM-DD')}`,
+export const buildAuditEventDateParameters = ({ start, end }: AuditEventRange): string[] => [
+    `date=ge${start.format(AUDIT_EVENT_DATE_FORMAT)}`,
+    `date=le${end.add(1, 'day').format(AUDIT_EVENT_DATE_FORMAT)}`,
+];
+
+export const buildAuditEventQueryParameters = (range: AuditEventRange): string[] => [
+    ...buildAuditEventDateParameters(range),
     `_count=${AUDIT_EVENT_PAGE_SIZE}`,
 ];

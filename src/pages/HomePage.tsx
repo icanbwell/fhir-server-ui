@@ -86,6 +86,14 @@ const Home = () => {
                         <Button
                             variant="outlined"
                             component={Link}
+                            to="/audit-events"
+                            sx={{ height: '40px' }}
+                        >
+                            Audit Events
+                        </Button>
+                        <Button
+                            variant="outlined"
+                            component={Link}
                             to="/api-console"
                             sx={{ height: '40px' }}
                         >

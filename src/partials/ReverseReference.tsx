@@ -8,6 +8,8 @@ const CLIENT_PERSON_ID_TARGETS: readonly string[] = ['Subscription', 'Subscripti
 type TReverseReference = {
     target: string;
     property: string;
+    // Link text; defaults to the target resource type.
+    label?: string;
 };
 
 type TReverseReferenceProps = TBaseResourceProps & {
@@ -33,6 +35,7 @@ function ReverseReference({ id, reverseReferences, resourceType }: TReverseRefer
                             key={`${index}`}
                             target={reference.target}
                             property={reference.property}
+                            label={reference.label}
                             resolvedId={String(resolvedId)}
                             clientPersonId={
                                 isPerson && id && CLIENT_PERSON_ID_TARGETS.includes(reference.target)

@@ -28,8 +28,9 @@ Matching is by reference, not by position. The only exceptions are the two fallb
 
 `collectSectionReferences` walks `section[].entry[].reference`, including nested sections.
 
-- A reference that is already a plain `Type/id` is fetched, up to `MAX_ORIGINALS`. The rest are marked
-  "not loaded" rather than fetched.
+- A reference that is already a plain `Type/id` of a type in the `FETCHABLE_TYPES` allowlist is fetched, up to
+  `MAX_ORIGINALS`. The rest are marked "not loaded" rather than fetched. A `Type/id` whose type is not in the
+  allowlist is skipped like any other reference.
 - Anything else (absolute URL, `/_history/n`, `$everything`, `$export` and similar paths) is skipped and counted in
   a notice. It is never normalized, because normalizing would silently fetch a different resource than the one
   named.
@@ -64,10 +65,11 @@ References are normalized to `Type/id` before lookup, so `Type/id`, `Type/id/_hi
 - Originals that no converted resource claims appear under "produced no converted resource" (the mapper may have
   dropped them). Originals that were never fetched are excluded, because they are not evidence of a dropped entry.
 
-`classifyOriginalUsage` then labels each original `used` (claimed by exactly one resource that has only that
-source), `merged` or `not-used` (claimed by none). An original is `merged` when its resource has several sources,
-when the resource has a source reference that was not fetched, or when more than one resource claims it. A field
-diff against a merged original is not meaningful, so such pairs are reported as not compared.
+`classifyOriginalUsage` then labels each original `used` (claimed by a resource that has only that source),
+`merged` or `not-used` (claimed by none). An original is `merged` when a resource that claims it has several
+sources, or has a source reference that was not fetched. Two single-source resources that cite the same original
+are both `used`: each is compared against it on its own. A field diff against a merged original is not
+meaningful, so such pairs are reported as not compared.
 
 ### 5. Pair to Composition sections
 

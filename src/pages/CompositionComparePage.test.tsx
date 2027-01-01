@@ -421,6 +421,23 @@ describe('CompositionComparePage', () => {
             expect(screen.queryByText('matches original')).not.toBeInTheDocument();
         });
 
+        it('starts every mapper-report section and every card collapsed, including a clean card', async () => {
+            respond({ status: 200, json: { resourceType: 'Condition', id: 'c1', code: { text: 'zebra stripes' } } });
+            mapCompositionMock.mockReturnValue({
+                resources: [{ ...converted, code: { text: 'zebra stripes' } }],
+                report: { ...emptyReport, unknownRows: ['Unknown row'] },
+            });
+
+            renderPage();
+
+            // A mapper section with items is enabled but still collapsed.
+            const section = await screen.findByRole('button', { name: /Unknown rows/ });
+            expect(section).toHaveAttribute('aria-expanded', 'false');
+            // A card with no differences is collapsed too.
+            const card = await screen.findByRole('button', { name: /Condition\/conv1/ });
+            expect(card).toHaveAttribute('aria-expanded', 'false');
+        });
+
         it('keeps a card open when the expected-differences switch is flipped', async () => {
             respond({ status: 200, json: { resourceType: 'Condition', id: 'c1', code: { text: 'zebra stripes' } } });
             mapCompositionMock.mockReturnValue({

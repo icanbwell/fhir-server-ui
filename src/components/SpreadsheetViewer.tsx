@@ -35,6 +35,7 @@ import type { ICellRendererParams } from 'ag-grid-community';
 import { useNavigate, useLocation } from 'react-router';
 import { useTheme } from '../context/ThemeContext';
 import { buildSheetColumnsAndRows } from '../utils/spreadsheetColumns';
+import { buildSpreadsheetDownloadUri } from '../utils/spreadsheetUrl';
 
 ModuleRegistry.registerModules([
     ColumnAutoSizeModule,
@@ -113,18 +114,17 @@ const SpreadsheetViewer: React.FC<SpreadsheetViewerProps> = ({ relativeUrl, form
 
     const gridTheme = useAgGridBrandTheme(isDarkMode);
 
-    const downloadUri = useMemo(() => {
-        const uri = new URL(relativeUrl, fhirUrl);
-        uri.searchParams.set('_format', format);
-        const queryString = new URLSearchParams(location.search);
-        for (const [key, value] of queryString.entries()) {
-            if (key !== '_format' && key !== '_count') {
-                uri.searchParams.set(key, value);
-            }
-        }
-        uri.searchParams.set('_count', String(requestedCount));
-        return uri;
-    }, [relativeUrl, fhirUrl, format, location.search, requestedCount]);
+    const downloadUri = useMemo(
+        () =>
+            buildSpreadsheetDownloadUri({
+                relativeUrl,
+                fhirUrl,
+                format,
+                search: location.search,
+                count: requestedCount,
+            }),
+        [relativeUrl, fhirUrl, format, location.search, requestedCount]
+    );
 
     useEffect(() => {
         setRequestedCount(countFromUrl(location.search));

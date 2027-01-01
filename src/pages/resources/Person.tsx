@@ -232,7 +232,7 @@ const Person = ({ resource }: { resource: TPerson }): React.ReactElement => {
                 name="AuditEvent"
                 id={uuid}
                 resourceType={resource.resourceType}
-                reverseReferences={[{'target': 'AuditEvent', 'property': 'patient'}]}
+                reverseReferences={[{'target': 'AuditEvent', 'property': 'entity'}]}
             />
             <Partials.ReverseReference
                 name="CareTeam"

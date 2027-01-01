@@ -4,6 +4,7 @@ import { Box } from '@mui/material';
 import SpreadsheetViewer from '../components/SpreadsheetViewer';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
+import { getStartAndEndDate } from '../utils/auditEventDateFilter';
 
 const ExcelViewerPage: React.FC = () => {
     const { resourceType, id, operation } = useParams<{
@@ -31,6 +32,14 @@ const ExcelViewerPage: React.FC = () => {
 
             // include query parameters if present
             const queryString = new URLSearchParams(location.search);
+            // The FHIR server requires a bounded date range for AuditEvent (else 400). The list
+            // page injects a default 7-day window that never reaches the URL, so a spreadsheet
+            // opened from it would otherwise carry no date at all.
+            if (resourceType === 'AuditEvent' && !id && !queryString.has('date')) {
+                const { startDate, endDate } = getStartAndEndDate();
+                queryString.append('date', `ge${startDate.toISOString().split('T')[0]}`);
+                queryString.append('date', `le${endDate.toISOString().split('T')[0]}`);
+            }
             if (queryString.toString()) {
                 url += `?${queryString}`;
             }
